@@ -18,7 +18,7 @@ Tuşlar sığmazsa iki yandaki oklarla sayfa sayfa kaydırılır; sayı sınır�
 | Ekran yakalama | PipeWire (portal) | GDI `BitBlt` + imleç çizimi |
 | Dokunma / klavye | `/dev/uinput` | `SendInput` |
 | Metin yazma | Pano (Klipper) + Ctrl+V | Doğrudan Unicode tuş vuruşu |
-| Durum | Gerçek tablette test edildi | Derleniyor ve wine altında denendi; **gerçek Windows + tablette henüz denenmedi** |
+| Durum | Gerçek tablette test edildi | Gerçek Windows'ta (CI) kare/dokunma/komut doğrulandı; **gerçek tablette ve klavye/metin/medya tuşları denenmedi** |
 
 ---
 
@@ -58,9 +58,11 @@ Tuş ayarı: `~/.config/streamdeck-android/buttons.json`
 
 ## Windows (deneysel)
 
-> Bu sunucu Linux sürümünden sonra eklendi ve **gerçek bir Windows makinesinde henüz denenmedi**.
-> Derleme ve birim testleri GitHub Actions'ta (`windows-latest`) çalışır; ağ/protokol, JPEG,
-> tuş ayarı ve komut çalıştırma wine altında doğrulandı. Sorun bulursan issue aç.
+> Bu sunucu Linux sürümünden sonra eklendi. GitHub Actions'ta gerçek bir Windows makinesinde
+> (`windows-latest`) derlenir, birim testleri ve bir duman testi çalışır: ekran yakalama, JPEG,
+> protokol, **dokunmanın doğru piksele düşmesi** (`SendInput`) ve komut tuşu doğrulanır.
+> **Henüz denenmedi:** gerçek tabletle kullanım, klavye kısayolu / medya tuşu / metin yazma,
+> çoklu monitör ve yüksek DPI düzenleri. Sorun bulursan issue aç.
 
 **Önemli fark — sanal monitör:** Windows, bir sürücü olmadan yazılım ile ikinci monitör oluşturmaya
 izin vermez. Bu yüzden Windows sunucusu **var olan bir monitörü** tablete yansıtır
