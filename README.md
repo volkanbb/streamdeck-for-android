@@ -61,8 +61,8 @@ Tuş ayarı: `~/.config/streamdeck-android/buttons.json`
 > Bu sunucu Linux sürümünden sonra eklendi. GitHub Actions'ta gerçek bir Windows makinesinde
 > (`windows-latest`) derlenir, birim testleri ve bir duman testi çalışır: ekran yakalama, JPEG,
 > protokol, **dokunmanın doğru piksele düşmesi** (`SendInput`) ve komut tuşu doğrulanır.
-> **Henüz denenmedi:** gerçek tabletle kullanım, klavye kısayolu / medya tuşu / metin yazma,
-> çoklu monitör ve yüksek DPI düzenleri. Sorun bulursan issue aç.
+> **Henüz denenmedi:** gerçek tabletle kullanım, klavye kısayolu / medya tuşu / metin yazma
+> ve yüksek DPI düzenleri. Sorun bulursan issue aç.
 
 **Sanal (gerçek ikinci) monitör:** Windows, bir sürücü olmadan yazılımla monitör oluşturmaya izin
 vermez; spacedesk gibi programlar da bu yüzden kendi sürücülerini kurar. Burada açık kaynak,
@@ -82,9 +82,13 @@ sürücüsü kullanıyorsan `--monitor name:<bağdaştırıcı adından bir par�
 Sürücü kurmak istemezsen sunucu mevcut bir monitörü **yansıtır** (`--monitor N`; en büyük boyut
 `--size` içine oran korunarak sığdırılır) ya da monitör girişine HDMI/DisplayPort "dummy plug" takabilirsin.
 
-> Sürücü kurulumu ve `--monitor virtual` Windows'ta **henüz gerçek bir makinede denenmedi**
-> (CI'daki deneme bilgi amaçlıdır). Betik yalnızca `winget` ve `vdd_settings.xml` ile çalışır; eski
-> ayar `.bak` olarak yedeklenir. Kaldırmak için: `winget uninstall VirtualDrivers.Virtual-Display-Driver`.
+> GitHub Actions'ta gerçek bir Windows makinesinde şu zincir her değişiklikte denenir: betik
+> sürücüyü kurar, sunucu sanal monitörü bulup 1024x480 yapar, kare yakalar, ana ekranın yanındaki
+> bu monitörde dokunmayı doğru piksele eşler ve komut tuşunu çalıştırır. Betik iki dosya indirir
+> (sürücü paketi: VirtualDrivers/Virtual-Display-Driver son sürüm; NefCon v1.14.0) ve Windows'un
+> sürücü onayını sorar; sorulmasın istersen `-TrustPublisher` ver (imzacıyı makine genelinde güvenilir yapar).
+> Eski ayar `C:\VirtualDisplayDriver\vdd_settings.xml.bak` olarak yedeklenir. Kaldırmak için:
+> Aygıt Yöneticisi → Görüntü bağdaştırıcıları → Virtual Display Driver → Aygıtı kaldır.
 
 ### Kurulum
 
