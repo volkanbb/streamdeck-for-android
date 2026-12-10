@@ -97,9 +97,10 @@ if (-not $SkipInstall -and -not (Get-VddDevice)) {
     if (-not (Test-Path $nef)) { throw "nefconw.exe bulunamadı." }
 
     Write-Host "Sürücü kuruluyor (Windows onay penceresi çıkabilir)..."
-    & $nef install $infPath 'Root\MttVDD'
-    if ($LASTEXITCODE -ne 0) { throw "NefCon kurulumu başarısız (çıkış kodu $LASTEXITCODE)." }
+    # nefconw.exe pencere uygulaması: çıkış kodu $LASTEXITCODE'ye düşmez; sonucu aygıttan doğrula.
+    Start-Process -FilePath $nef -ArgumentList @('install', "`"$infPath`"", 'Root\MttVDD') -Wait -NoNewWindow
     Start-Sleep -Seconds 8
+    if (-not (Get-VddDevice)) { throw "Sürücü kurulamadı (aygıt görünmüyor). Onay penceresini reddettiysen yeniden çalıştır." }
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }
 
