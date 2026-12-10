@@ -3,6 +3,7 @@
 Kullanım: python smoke.py <pc-server-windows.exe>
 """
 import ctypes
+import ctypes.wintypes as wt
 import json
 import os
 import re
@@ -14,12 +15,13 @@ import tempfile
 import threading
 import time
 
+sys.stdout.reconfigure(encoding="utf-8")
 exe = sys.argv[1]
 PORT = 5577
 ctypes.windll.user32.SetProcessDPIAware()  # fiziksel piksel (sunucuyla aynı)
 
 # Birincil monitörün konumu: sunucunun kendi listesinden.
-out = subprocess.run([exe, "--list-monitors"], capture_output=True, text=True, timeout=30).stdout
+out = subprocess.run([exe, "--list-monitors"], capture_output=True, text=True, encoding="utf-8", timeout=30).stdout
 print(out)
 m = re.search(r"0: (\d+)x(\d+) konum \((-?\d+), (-?\d+)\)", out)
 assert m, "monitör listelenemedi"
@@ -96,9 +98,6 @@ try:
             check("oran korunmuş", abs(w / h - mw / mh) < 0.02)
 
     # 2) dokunma: ekranın ortası, sonra sol-üst köşe
-    pt = ctypes.wintypes.POINT() if hasattr(ctypes, "wintypes") else None
-    import ctypes.wintypes as wt
-
     pt = wt.POINT()
     for (fx, fy) in [(0.5, 0.5), (0.0, 0.0), (1.0, 1.0)]:
         x, y = int(fx * 65535), int(fy * 65535)
