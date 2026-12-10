@@ -1,0 +1,17 @@
+# Rust
+pc-server/target/
+
+# Android / Gradle
+android-app/build/
+android-app/app/build/
+android-app/.gradle/
+android-app/local.properties
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# IDE / araç ayarları
+.idea/
+*.iml
+.claude/
