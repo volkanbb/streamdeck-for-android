@@ -23,6 +23,8 @@ jobs:
         run: cargo test --release
       - name: Derle
         run: cargo build --release
+      - name: Duman testi (gerçek Windows'ta kare, dokunma, komut)
+        run: python ci/smoke.py target/release/pc-server-windows.exe
       - uses: actions/upload-artifact@v4
         with:
           name: pc-server-windows
