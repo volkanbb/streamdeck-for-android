@@ -27,6 +27,12 @@ print(out)
 m = re.search(r"0: (\d+)x(\d+) konum \((-?\d+), (-?\d+)\)", out)
 assert m, "monitör listelenemedi"
 mw, mh, mx, my = map(int, m.groups())
+if sel != "0":
+    # Sanal monitör ana ekranın yanında; konumu listeden, boyutu tablet boyutu (1024x480) olarak al.
+    m2 = re.search(r"1: (\d+)x(\d+) konum \((-?\d+), (-?\d+)\)", out)
+    assert m2, "sanal monitör listede yok"
+    mx, my = int(m2.group(3)), int(m2.group(4))
+    mw, mh = 1024, 480
 
 proc = subprocess.Popen([exe, "--port", str(PORT), "--monitor", sel, "--size", "1024x480"])
 failures = []
@@ -103,7 +109,7 @@ try:
 
     # 2) dokunma: ekranın ortası, sonra sol-üst köşe
     pt = wt.POINT()
-    for (fx, fy) in ([(0.5, 0.5), (0.0, 0.0), (1.0, 1.0)] if sel == "0" else []):
+    for (fx, fy) in [(0.5, 0.5), (0.0, 0.0), (1.0, 1.0)]:
         x, y = int(fx * 65535), int(fy * 65535)
         send(struct.pack(">BBHH", 4, 0, x, y))
         time.sleep(0.1)
