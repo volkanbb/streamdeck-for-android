@@ -17,6 +17,7 @@ import time
 
 sys.stdout.reconfigure(encoding="utf-8")
 exe = sys.argv[1]
+sel = sys.argv[2] if len(sys.argv) > 2 else "0"
 PORT = 5577
 ctypes.windll.user32.SetProcessDPIAware()  # fiziksel piksel (sunucuyla aynı)
 
@@ -27,7 +28,7 @@ m = re.search(r"0: (\d+)x(\d+) konum \((-?\d+), (-?\d+)\)", out)
 assert m, "monitör listelenemedi"
 mw, mh, mx, my = map(int, m.groups())
 
-proc = subprocess.Popen([exe, "--port", str(PORT), "--monitor", "0", "--size", "1024x480"])
+proc = subprocess.Popen([exe, "--port", str(PORT), "--monitor", sel, "--size", "1024x480"])
 failures = []
 
 
@@ -95,11 +96,14 @@ try:
         if i > 0:
             h, w = struct.unpack(">HH", f[i + 5 : i + 9])
             print(f"kare boyutu {w}x{h} (monitör {mw}x{mh})")
-            check("oran korunmuş", abs(w / h - mw / mh) < 0.02)
+            if sel == "0":
+                check("oran korunmuş", abs(w / h - mw / mh) < 0.02)
+            else:
+                check("sanal monitör tablet boyutunda", (w, h) == (1024, 480), f"{w}x{h}")
 
     # 2) dokunma: ekranın ortası, sonra sol-üst köşe
     pt = wt.POINT()
-    for (fx, fy) in [(0.5, 0.5), (0.0, 0.0), (1.0, 1.0)]:
+    for (fx, fy) in ([(0.5, 0.5), (0.0, 0.0), (1.0, 1.0)] if sel == "0" else []):
         x, y = int(fx * 65535), int(fy * 65535)
         send(struct.pack(">BBHH", 4, 0, x, y))
         time.sleep(0.1)

@@ -20,10 +20,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SM_YVIRTUALSCREEN,
 };
 
-use crate::monitor::{self, Rect};
+use crate::monitor::{self, Rect, Selector};
 
 pub struct Input {
-    monitor: usize,
+    monitor: Selector,
     area: Mutex<Option<Rect>>,
 }
 
@@ -105,16 +105,16 @@ fn is_extended(vk: u16) -> bool {
 }
 
 impl Input {
-    pub fn new(monitor: usize) -> Self {
+    pub fn new(monitor: Selector) -> Self {
         Input {
+            area: Mutex::new(monitor::rect(&monitor)),
             monitor,
-            area: Mutex::new(monitor::rect(monitor)),
         }
     }
 
     /// Yakalanan monitörün güncel konumunu okur (çözünürlük/yerleşim değişmiş olabilir).
     pub fn refresh_area(&self) {
-        let r = monitor::rect(self.monitor);
+        let r = monitor::rect(&self.monitor);
         match r {
             Some(r) => println!("dokunma alanı: monitör {:?}", r),
             None => eprintln!("uyarı: monitör bulunamadı, dokunma çalışmaz"),

@@ -29,3 +29,25 @@ jobs:
         with:
           name: pc-server-windows
           path: pc-server-windows/target/release/pc-server-windows.exe
+
+  # Deneysel: sanal ekran sürücüsünü kurup --monitor virtual'ı dener. Sonuç bilgi amaçlıdır;
+  # başarısız olsa da iş yeşil kalır (sürücü kurulumu hosted runner'da garanti değildir).
+  virtual-display:
+    runs-on: windows-latest
+    needs: build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: pc-server-windows
+      - name: Sanal ekran sürücüsünü kur
+        id: setup
+        continue-on-error: true
+        shell: pwsh
+        run: ./scripts/windows/setup-virtual-display.ps1
+      - name: Bağdaştırıcılar
+        continue-on-error: true
+        run: ./pc-server-windows.exe --list-monitors
+      - name: Duman testi (--monitor virtual)
+        continue-on-error: true
+        run: python pc-server-windows/ci/smoke.py ./pc-server-windows.exe virtual

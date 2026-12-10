@@ -14,7 +14,7 @@ Tuşlar sığmazsa iki yandaki oklarla sayfa sayfa kaydırılır; sayı sınır�
 
 | | Linux sunucusu | Windows sunucusu |
 |---|---|---|
-| Gerçek ikinci monitör | Evet, kendiliğinden sanal monitör açar | Hayır, mevcut bir monitörü yansıtır (aşağıdaki not) |
+| Gerçek ikinci monitör | Evet, kendiliğinden sanal monitör açar | Sanal ekran sürücüsü kurulursa evet (betik var), yoksa mevcut monitörü yansıtır |
 | Ekran yakalama | PipeWire (portal) | GDI `BitBlt` + imleç çizimi |
 | Dokunma / klavye | `/dev/uinput` | `SendInput` |
 | Metin yazma | Pano (Klipper) + Ctrl+V | Doğrudan Unicode tuş vuruşu |
@@ -64,14 +64,27 @@ Tuş ayarı: `~/.config/streamdeck-android/buttons.json`
 > **Henüz denenmedi:** gerçek tabletle kullanım, klavye kısayolu / medya tuşu / metin yazma,
 > çoklu monitör ve yüksek DPI düzenleri. Sorun bulursan issue aç.
 
-**Önemli fark — sanal monitör:** Windows, bir sürücü olmadan yazılım ile ikinci monitör oluşturmaya
-izin vermez. Bu yüzden Windows sunucusu **var olan bir monitörü** tablete yansıtır
-(`--monitor N` ile hangisi olduğunu seçersin; en büyük boyut `--size` içine oran korunarak
-sığdırılır). Gerçek bir "genişletilmiş masaüstü" istiyorsan:
+**Sanal (gerçek ikinci) monitör:** Windows, bir sürücü olmadan yazılımla monitör oluşturmaya izin
+vermez; spacedesk gibi programlar da bu yüzden kendi sürücülerini kurar. Burada açık kaynak,
+imzalı [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver)
+kullanılır. Yönetici PowerShell'de tek betik kurar ve tablet boyutunda bir mod tanımlar:
 
-- bir **sanal ekran sürücüsü** kur (ör. açık kaynak *Virtual Display Driver* / IddCx tabanlı
-  sürücüler) ve sunucuyu o monitörle başlat (`--list-monitors` ile numarasını bul), ya da
-- monitör girişine **HDMI/DisplayPort "dummy plug"** tak ve Windows'ta "bu ekranları genişlet" de.
+```powershell
+.\scripts\windows\setup-virtual-display.ps1 -Width 1024 -Height 480
+.\pc-server-windows.exe --monitor virtual --size 1024x480
+```
+
+Sunucu sanal monitörü kendisi bulur (Aygıt Yöneticisi'ndeki bağdaştırıcı adı "Virtual Display
+Driver"), çözünürlüğünü tablet boyutuna ayarlar ve onu yakalar; pencereleri o ekrana
+sürükleyebilirsin (Windows Görüntü Ayarları'nda "Bu ekranları genişlet"). Başka bir sanal ekran
+sürücüsü kullanıyorsan `--monitor name:<bağdaştırıcı adından bir parça>` ver
+(`--list-monitors` bağdaştırıcıları gösterir).
+Sürücü kurmak istemezsen sunucu mevcut bir monitörü **yansıtır** (`--monitor N`; en büyük boyut
+`--size` içine oran korunarak sığdırılır) ya da monitör girişine HDMI/DisplayPort "dummy plug" takabilirsin.
+
+> Sürücü kurulumu ve `--monitor virtual` Windows'ta **henüz gerçek bir makinede denenmedi**
+> (CI'daki deneme bilgi amaçlıdır). Betik yalnızca `winget` ve `vdd_settings.xml` ile çalışır; eski
+> ayar `.bak` olarak yedeklenir. Kaldırmak için: `winget uninstall VirtualDrivers.Virtual-Display-Driver`.
 
 ### Kurulum
 
@@ -91,7 +104,7 @@ sığdırılır). Gerçek bir "genişletilmiş masaüstü" istiyorsan:
    ```
 
    Seçenekler: `--monitor N` (0 = birincil), `--size GENxYÜK` (varsayılan 1024x480),
-   `--quality 60`, `--fps 30`, `--port 5555`, `--no-console`.
+   `--quality 60`, `--fps 30`, `--port 5555`, `--no-console`; `--monitor` ayrıca `virtual` veya `name:...` alır.
    Bağlı tablet yokken yakalama durur; ekran değişmiyorsa kare yeniden kodlanıp gönderilmez.
 
 3. İlk çalıştırmada Windows Güvenlik Duvarı sorarsa **Özel ağlar**'a izin ver; ya da yönetici

@@ -26,13 +26,15 @@ struct Args {
     height: u32,
     quality: u8,
     fps: u32,
-    monitor: usize,
+    monitor: monitor::Selector,
     list: bool,
     no_console: bool,
 }
 
 const HELP: &str = "kullanım: pc-server-windows [seçenekler]
   --monitor N        yakalanacak monitör (0 = birincil; sıra için --list-monitors) [0]
+  --monitor virtual  sanal ekran sürücüsünün monitörü (gerçek ikinci ekran, bkz. README)
+  --monitor name:XYZ ekran bağdaştırıcısının adında XYZ geçen monitör
   --size GENxYÜK     tablete gidecek en büyük görüntü boyutu, oran korunur [1024x480]
   --quality K        JPEG kalitesi 1-100 [60]
   --fps N            en çok saniyedeki kare [30]
@@ -47,7 +49,7 @@ fn parse_args() -> anyhow::Result<Args> {
         height: 480,
         quality: 60,
         fps: 30,
-        monitor: 0,
+        monitor: monitor::Selector::Index(0),
         list: false,
         no_console: false,
     };
@@ -58,7 +60,11 @@ fn parse_args() -> anyhow::Result<Args> {
             "--port" => a.port = val()?.parse()?,
             "--quality" => a.quality = val()?.parse::<u8>()?.clamp(1, 100),
             "--fps" => a.fps = val()?.parse::<u32>()?.clamp(1, 120),
-            "--monitor" => a.monitor = val()?.parse()?,
+            "--monitor" => {
+                let v = val()?;
+                a.monitor = monitor::Selector::parse(&v)
+                    .context("--monitor: numara, `virtual` veya `name:METİN` olmalı")?;
+            }
             "--size" => {
                 let v = val()?;
                 let (w, h) = v.split_once('x').context("--size GENxYÜK olmalı")?;
@@ -92,15 +98,31 @@ fn main() -> anyhow::Result<()> {
         for (i, r) in monitor::list().iter().enumerate() {
             println!("{i}: {}x{} konum ({}, {})", r.w, r.h, r.x, r.y);
         }
+        for (dev, desc) in monitor::adapters() {
+            println!("bağdaştırıcı: {dev} = {desc}");
+        }
         return Ok(());
     }
-    if monitor::rect(args.monitor).is_none() {
+    if let monitor::Selector::Adapter(_) = &args.monitor {
+        if monitor::rect(&args.monitor).is_none() {
+            bail!(
+                "sanal ekran sürücüsü bulunamadı. Önce scripts\\windows\\setup-virtual-display.ps1 \
+                 dosyasını yönetici olarak çalıştır (README: Windows bölümü); \
+                 bağdaştırıcılar için --list-monitors"
+            );
+        }
+        // Linux'taki gibi monitör tablet boyutunda olsun: yoksa görüntü küçültülerek yansır.
+        if monitor::set_mode(&args.monitor, args.width, args.height) {
+            println!("sanal monitör {}x{} yapıldı", args.width, args.height);
+            std::thread::sleep(std::time::Duration::from_millis(1500)); // mod değişimi otursun
+        }
+    } else if monitor::rect(&args.monitor).is_none() {
         bail!("monitör bulunamadı");
     }
 
     let hub = Arc::new(hub::FrameHub::default());
     hub.publish_config(config::load_or_create());
-    let input = Arc::new(input::Input::new(args.monitor));
+    let input = Arc::new(input::Input::new(args.monitor.clone()));
 
     let net_hub = hub.clone();
     let port = args.port;

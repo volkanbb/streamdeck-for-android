@@ -22,11 +22,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::hub::FrameHub;
-use crate::monitor::{self, Rect};
+use crate::monitor::{self, Rect, Selector};
 use crate::scale;
 
 pub struct Config {
-    pub monitor: usize,
+    pub monitor: Selector,
     pub width: u32,
     pub height: u32,
     pub quality: u8,
@@ -174,7 +174,7 @@ pub fn run(cfg: Config, hub: Arc<FrameHub>) {
         // Monitör yerleşimi/çözünürlüğü değişmiş olabilir: saniyede bir kontrol et.
         if rect.is_none() || rect_checked.elapsed() >= Duration::from_secs(1) {
             rect_checked = Instant::now();
-            let now = monitor::rect(cfg.monitor);
+            let now = monitor::rect(&cfg.monitor);
             if now != rect {
                 match now {
                     Some(r) if r.w > 0 && r.h > 0 => {
