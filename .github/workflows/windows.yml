@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - "pc-server-windows/**"
+      - "scripts/windows/**"
       - "pc-server/src/server.rs"
       - "pc-server/src/hub.rs"
       - "pc-server/src/config.rs"
