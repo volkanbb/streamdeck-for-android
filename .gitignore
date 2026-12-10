@@ -15,3 +15,6 @@ android-app/local.properties
 .idea/
 *.iml
 .claude/
+
+# Windows sunucusu
+pc-server-windows/target/

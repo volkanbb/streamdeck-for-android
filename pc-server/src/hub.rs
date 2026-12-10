@@ -61,6 +61,12 @@ impl FrameHub {
         None
     }
 
+    /// Şu an bağlı istemci sayısı (Windows sunucusu boştayken yakalamayı durdurur).
+    #[allow(dead_code)]
+    pub fn clients(&self) -> usize {
+        self.clients.load(Ordering::Relaxed)
+    }
+
     pub fn client_connected(&self) {
         self.clients.fetch_add(1, Ordering::Relaxed);
     }

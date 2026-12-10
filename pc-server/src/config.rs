@@ -27,6 +27,8 @@ pub const MAX_JSON: usize = 256 * 1024;
 fn path() -> PathBuf {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
+        // Windows: %APPDATA%\streamdeck-android\buttons.json
+        .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
         .unwrap_or_else(|| PathBuf::from("."));
     base.join("streamdeck-android").join("buttons.json")
@@ -58,8 +60,16 @@ fn sample() -> Config {
             b(4, "Sesi Kıs", "#00897b", "media", "volumedown"),
             b(5, "Sesi Aç", "#00897b", "media", "volumeup"),
             b(6, "Sessiz", "#c62828", "media", "mute"),
-            b(7, "Terminal", "#6a1b9a", "cmd", "konsole"),
-            b(8, "Ekran Görüntüsü", "#ef6c00", "keys", "print"),
+            if cfg!(windows) {
+                b(7, "Terminal", "#6a1b9a", "cmd", "start cmd")
+            } else {
+                b(7, "Terminal", "#6a1b9a", "cmd", "konsole")
+            },
+            if cfg!(windows) {
+                b(8, "Ekran Görüntüsü", "#ef6c00", "keys", "super+shift+s")
+            } else {
+                b(8, "Ekran Görüntüsü", "#ef6c00", "keys", "print")
+            },
         ],
     }
 }

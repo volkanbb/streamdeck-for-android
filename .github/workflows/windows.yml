@@ -1,0 +1,29 @@
+name: Windows sunucusu
+
+on:
+  push:
+    paths:
+      - "pc-server-windows/**"
+      - "pc-server/src/server.rs"
+      - "pc-server/src/hub.rs"
+      - "pc-server/src/config.rs"
+      - ".github/workflows/windows.yml"
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: pc-server-windows
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: cargo test --release
+      - name: Derle
+        run: cargo build --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pc-server-windows
+          path: pc-server-windows/target/release/pc-server-windows.exe
