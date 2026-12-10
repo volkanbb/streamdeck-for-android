@@ -44,7 +44,11 @@ jobs:
         id: setup
         continue-on-error: true
         shell: pwsh
-        run: ./scripts/windows/setup-virtual-display.ps1
+        run: ./scripts/windows/setup-virtual-display.ps1 -TrustPublisher
+      - name: Aygıt durumu
+        continue-on-error: true
+        shell: pwsh
+        run: Get-PnpDevice -Class Display | Format-Table Status, FriendlyName, InstanceId -AutoSize -Wrap
       - name: Bağdaştırıcılar
         continue-on-error: true
         run: ./pc-server-windows.exe --list-monitors
