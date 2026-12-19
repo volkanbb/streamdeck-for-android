@@ -165,7 +165,21 @@ TCP, tek bağlantı. PC → tablet: `[tür: u8][uzunluk: u32 BE][veri]`
 `1` JPEG kare, `2` canlı tut (her sn), `4` tuş ayarı (JSON).
 Tablet → PC: `3` kare işlendi (akış kontrolü: en fazla 4 işlenmemiş kare yolda),
 `4` dokunma (`eylem u8, x u16, y u16`, 0..65535 — görüntünün sol-üstünden oransal),
-`5` tuşa basıldı (`id u32`), `6` ayarı kaydet (`uzunluk u32` + JSON).
+`5` tuşa basıldı (`id u32`), `6` ayarı kaydet (`uzunluk u32` + JSON),
+`7` kaydırma (`dx i16, dy i16`; 120 = bir tekerlek tıkı, `dy > 0` yukarı, `dx > 0` sağa).
+
+`8` merhaba (`yetenek u8`, bit0 = H.264 çözebilir), `9` görüntü aç/kapat (`u8`),
+`10` medya (`u8`: 0 önceki, 1 oynat/duraklat, 2 sonraki), `11` günlük (`u16` + metin).
+PC → tablet ek türler: `5` H.264 kare (`bayrak u8` bit0 = anahtar kare + Annex B), `6` PC durumu (JSON).
+
+Görüntü: tablet H.264 çözebiliyorsa (MediaCodec, donanım) Linux sunucusu H.264 gönderir
+(openh264, ekran içeriği ayarı); yoksa JPEG. Windows sunucusu yalnızca JPEG gönderir.
+
+Dokunma: tek parmak fare gibi çalışır (tıklama, sürükleme); **iki parmakla sürükleyince sayfa kayar**.
+
+**Stream Deck modu:** tuş şeridinin solundaki «« düğmesi tam ekran tuş moduna geçer: büyük tuş
+ızgarası, PC durumu (işlemci, sıcaklık, bellek, GPU, ağ; yalnızca Linux sunucusu) ve dokunmatik
+mini oynatıcı (MPRIS ile çalan medya). Bu modda görüntü akışı durur. "Ekrana dön" ile geri dönülür.
 
 Başka bir işletim sistemi (macOS vb.) için sunucu yazmak, bu protokolü konuşan bir program
 yazmaktan ibarettir. `pc-server-windows` ağ ve ayar kodunu (`server.rs`, `hub.rs`, `config.rs`)

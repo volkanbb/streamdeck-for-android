@@ -30,12 +30,16 @@ public class MainActivity extends Activity implements StreamView.Listener {
 
     private static final String PREFS = "ayarlar";
     private static final String KEY_HOST = "pc_adresi";
+    private static final String KEY_DECK = "deck_modu";
     private static final int PORT = 5555;
     /** Tuş şeridinin en az yüksekliği (dp). */
     private static final int DECK_MIN_DP = 76;
 
     private StreamView stream;
     private DeckView deck;
+    private DeckModeView deckMode;
+    private LinearLayout content;
+    private boolean deckModeOn;
     private LinearLayout panel;
     private EditText hostInput;
     private TextView statusView;
@@ -55,7 +59,7 @@ public class MainActivity extends Activity implements StreamView.Listener {
         root.setBackgroundColor(Color.BLACK);
 
         // Üst: görüntü (oranı korur, ortalanır). Alt: tuş şeridi (kalan yükseklik).
-        LinearLayout content = new LinearLayout(this);
+        content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
 
         stream = new StreamView(this);
@@ -67,7 +71,7 @@ public class MainActivity extends Activity implements StreamView.Listener {
         content.addView(stream, sp);
 
         deck = new DeckView(this);
-        deck.setListener(new DeckView.Listener() {
+        DeckView.Listener deckListener = new DeckView.Listener() {
             public void onPress(Btn b) {
                 stream.sendPress(b.id);
             }
@@ -79,11 +83,30 @@ public class MainActivity extends Activity implements StreamView.Listener {
             public void onAdd() {
                 edit(null);
             }
-        });
+
+            public void onMode() {
+                setDeckMode(true);
+            }
+        };
+        deck.setListener(deckListener);
         content.addView(deck, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         root.addView(content, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        deckMode = new DeckModeView(this);
+        deckMode.deck().setListener(deckListener);
+        deckMode.setListener(new DeckModeView.Listener() {
+            public void onBack() {
+                setDeckMode(false);
+            }
+
+            public void onMedia(int cmd) {
+                stream.sendMedia(cmd);
+            }
+        });
+        root.addView(deckMode, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         statusView = overlayText(Gravity.TOP | Gravity.START);
@@ -96,7 +119,26 @@ public class MainActivity extends Activity implements StreamView.Listener {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         setContentView(root);
+        deckModeOn = prefs().getBoolean(KEY_DECK, false);
+        applyMode();
         showPanel();
+    }
+
+    private SharedPreferences prefs() {
+        return getSharedPreferences(PREFS, MODE_PRIVATE);
+    }
+
+    private void setDeckMode(boolean on) {
+        deckModeOn = on;
+        prefs().edit().putBoolean(KEY_DECK, on).apply();
+        stream.setVideoEnabled(!on);
+        applyMode();
+    }
+
+    private void applyMode() {
+        deckMode.setVisibility(deckModeOn ? View.VISIBLE : View.GONE);
+        content.setVisibility(deckModeOn ? View.GONE : View.VISIBLE);
+        if (deckModeOn) fpsView.setVisibility(View.GONE);
     }
 
     private int dp(int v) {
@@ -184,6 +226,7 @@ public class MainActivity extends Activity implements StreamView.Listener {
         if (imm != null) imm.hideSoftInputFromWindow(hostInput.getWindowToken(), 0);
 
         streaming = true;
+        if (deckModeOn) stream.setVideoEnabled(false);
         panel.setVisibility(View.GONE);
         stream.start(host, PORT);
     }
@@ -242,7 +285,7 @@ public class MainActivity extends Activity implements StreamView.Listener {
     }
 
     public void onStats(String text) {
-        if (!streaming) return;
+        if (!streaming || deckModeOn) return;
         DisplayMetrics m = getResources().getDisplayMetrics();
         fpsView.setText("ekran " + m.widthPixels + "x" + m.heightPixels + " · " + text);
         fpsView.setVisibility(View.VISIBLE);
@@ -254,6 +297,12 @@ public class MainActivity extends Activity implements StreamView.Listener {
         buttons.clear();
         buttons.addAll(list);
         deck.setButtons(buttons);
+        deckMode.deck().setButtons(buttons);
+    }
+
+    public void onPcStatus(String json) {
+        PcStatus s = PcStatus.parse(json);
+        if (s != null) deckMode.setStatus(s);
     }
 
     // ---- yaşam döngüsü ----
@@ -272,7 +321,9 @@ public class MainActivity extends Activity implements StreamView.Listener {
 
     @Override
     public void onBackPressed() {
-        if (streaming) {
+        if (streaming && deckModeOn) {
+            setDeckMode(false);
+        } else if (streaming) {
             showPanel();
         } else {
             super.onBackPressed();

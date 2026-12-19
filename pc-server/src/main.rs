@@ -4,6 +4,7 @@ mod config;
 mod hub;
 mod input;
 mod server;
+mod status;
 
 use std::sync::Arc;
 
@@ -50,6 +51,7 @@ async fn main() -> anyhow::Result<()> {
     let args = parse_args()?;
     let hub = Arc::new(hub::FrameHub::default());
     hub.publish_config(config::load_or_create());
+    status::spawn(hub.clone());
 
     // Sanal giriş cihazları (dokunma, klavye). /dev/uinput yazılamıyorsa yalnızca ekran çalışır.
     let input = match input::Input::new() {

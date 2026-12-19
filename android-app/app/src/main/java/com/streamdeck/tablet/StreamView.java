@@ -22,6 +22,8 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.util.ArrayList;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -51,15 +53,24 @@ public class StreamView extends SurfaceView implements SurfaceHolder.Callback {
 
         /** PC'den tuş ayarı (JSON) geldi. */
         void onConfig(String json);
+
+        /** PC durumu (JSON: işlemci, bellek, sıcaklık, çalan medya); ~saniyede bir. */
+        void onPcStatus(String json);
     }
 
     private static final int MSG_FRAME = 1;
     private static final int MSG_CONFIG = 4;
+    private static final int MSG_AVC = 5;
+    private static final int MSG_STATUS = 6;
     // tablet → PC
     private static final int ACK = 3;
     private static final int C_TOUCH = 4;
     private static final int C_PRESS = 5;
     private static final int C_SET_CONFIG = 6;
+    private static final int C_HELLO = 8;
+    private static final int C_VIDEO = 9;
+    private static final int C_MEDIA = 10;
+    private static final int C_LOG = 11;
     private static final byte[] ACK_BYTES = {ACK};
     private static final int MAX_FRAME = 8 * 1024 * 1024;
     private static final int MAX_WORKERS = 3;
@@ -90,6 +101,16 @@ public class StreamView extends SurfaceView implements SurfaceHolder.Callback {
     // çözücü ölçümleri
     private final AtomicLong decodeNs = new AtomicLong();
     private final AtomicInteger decodedCount = new AtomicInteger();
+
+    // H.264: AU'lar kayıpsız, sırayla; çözücü avc iş parçacığında. avcMode: bu bağlantıda merhaba(1)
+    // gönderildi → JPEG çizilmez (yüzeyde tek üretici: MediaCodec).
+    private final boolean avcSupported = AvcDecoder.isSupported();
+    private volatile boolean avcMode;
+    private volatile boolean avcBroken; // uygulama ömrü boyunca JPEG'de kal
+    private volatile int avcFails;
+    private volatile AvcDecoder curDec;
+    private final LinkedBlockingQueue<byte[]> avcQueue = new LinkedBlockingQueue<byte[]>();
+    private final AtomicInteger avcShown = new AtomicInteger();
 
     // en yeni işlenmemiş ham kare (lock ile korunur)
     private final Object lock = new Object();
@@ -136,6 +157,11 @@ public class StreamView extends SurfaceView implements SurfaceHolder.Callback {
                 renderLoop(gen);
             }
         });
+        thread("avc", new Runnable() {
+            public void run() {
+                avcLoop(gen);
+            }
+        });
         int workers = Math.max(1, Math.min(MAX_WORKERS,
                 Runtime.getRuntime().availableProcessors() - 1));
         for (int i = 0; i < workers; i++) {
@@ -167,6 +193,20 @@ public class StreamView extends SurfaceView implements SurfaceHolder.Callback {
         synchronized (readyLock) {
             readyLock.notifyAll();
         }
+        avcQueue.clear();
+        releaseDecoder(); // yenisi aynı yüzeye bağlanmadan önce eskisi bırakılmış olsun
+    }
+
+    private void releaseDecoder() {
+        AvcDecoder d = curDec;
+        if (d != null) d.release();
+    }
+
+    /** Merhaba: H.264 yeteneği. (1) tekrar gönderilince PC anahtar kare ister. */
+    private void sendHello() {
+        boolean on = avcSupported && !avcBroken;
+        avcMode = on;
+        writeAsync(new byte[]{C_HELLO, (byte) (on ? 1 : 0)});
     }
 
     // ---- yerleşim: video oranını koruyarak sığdır ----
@@ -189,6 +229,7 @@ public class StreamView extends SurfaceView implements SurfaceHolder.Callback {
 
     public void surfaceCreated(SurfaceHolder holder) {
         surfaceReady = true;
+        if (avcMode && out != null) sendHello(); // yüzey yeniden geldi: yeni IDR iste
     }
 
     public void surfaceChanged(SurfaceHolder holder, int format, int w, int h) {
@@ -198,6 +239,7 @@ public class StreamView extends SurfaceView implements SurfaceHolder.Callback {
 
     public void surfaceDestroyed(SurfaceHolder holder) {
         surfaceReady = false;
+        releaseDecoder(); // yüzey bu çağrıdan sonra kullanılamaz
     }
 
     private void requestRedraw() {
@@ -249,6 +291,36 @@ public class StreamView extends SurfaceView implements SurfaceHolder.Callback {
                 (byte) (id >>> 8), (byte) id});
     }
 
+    private volatile boolean videoEnabled = true;
+
+    /** Görüntüyü aç/kapat (Stream Deck modunda kapalı: PC kare göndermez, tablet çözmez). */
+    public void setVideoEnabled(boolean on) {
+        videoEnabled = on;
+        writeAsync(new byte[]{C_VIDEO, (byte) (on ? 1 : 0)});
+    }
+
+    /** Mini oynatıcı: 0 önceki, 1 oynat/duraklat, 2 sonraki. */
+    public void sendMedia(int cmd) {
+        writeAsync(new byte[]{C_MEDIA, (byte) cmd});
+    }
+
+    /** Tablet ölçümlerini PC günlüğüne yazdırır (sorun ayıklama için). */
+    private void sendLog(String text) {
+        byte[] t;
+        try {
+            t = text.getBytes("UTF-8");
+        } catch (java.io.UnsupportedEncodingException e) {
+            return;
+        }
+        int n = Math.min(t.length, 4000);
+        byte[] m = new byte[3 + n];
+        m[0] = C_LOG;
+        m[1] = (byte) (n >>> 8);
+        m[2] = (byte) n;
+        System.arraycopy(t, 0, m, 3, n);
+        writeAsync(m);
+    }
+
     /** Tuş listesinin tamamını PC'ye kaydettirir. */
     public void sendConfig(String json) {
         byte[] j;
@@ -267,31 +339,143 @@ public class StreamView extends SurfaceView implements SurfaceHolder.Callback {
         writeAsync(m);
     }
 
-    /** İlk parmak: bilgisayardaki sanal monitörde fare gibi çalışır. */
-    @Override
-    public boolean onTouchEvent(MotionEvent e) {
+    // --- dokunma: tek parmak = fare, iki parmak = kaydırma ---
+    private static final int C_SCROLL = 7;
+    /** Parmak yer değiştirmeden bu kadar bekleyince basılı tutma sayılır (ms). */
+    private static final long HOLD_MS = 180;
+    /** Bir parmak pikseli kaç "tekerlek birimi" (120 = bir tık) kaydırır. */
+    private static final float SCROLL_GAIN = 2.4f;
+
+    private boolean tPending;   // ilk parmak indi, fare tuşu henüz bilgisayara gönderilmedi
+    private boolean tPressed;   // fare tuşu basılı
+    private boolean tScrolling; // iki parmak kaydırma modu
+    private float tDownX, tDownY, tLastX, tLastY, tAccX, tAccY;
+    private final Runnable holdPress = new Runnable() {
+        @Override
+        public void run() {
+            if (tPending && !tScrolling) pressNow(tDownX, tDownY);
+        }
+    };
+
+    private void sendTouch(int action, float px, float py) {
         int w = getWidth();
         int h = getHeight();
-        if (w <= 0 || h <= 0 || videoW <= 0) return false;
-        int action;
-        switch (e.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN:
-                action = 0;
-                break;
-            case MotionEvent.ACTION_MOVE:
-                action = 1;
-                break;
-            case MotionEvent.ACTION_UP:
-            case MotionEvent.ACTION_CANCEL:
-                action = 2;
-                break;
-            default:
-                return true; // ikinci parmak vb. yok sayılır
-        }
-        int x = clamp16(e.getX() / w);
-        int y = clamp16(e.getY() / h);
+        if (w <= 0 || h <= 0) return;
+        int x = clamp16(px / w);
+        int y = clamp16(py / h);
         writeAsync(new byte[]{C_TOUCH, (byte) action,
                 (byte) (x >>> 8), (byte) x, (byte) (y >>> 8), (byte) y});
+    }
+
+    private void pressNow(float x, float y) {
+        tPending = false;
+        tPressed = true;
+        sendTouch(0, x, y);
+    }
+
+    private void sendScroll(int dx, int dy) {
+        writeAsync(new byte[]{C_SCROLL, (byte) (dx >>> 8), (byte) dx, (byte) (dy >>> 8), (byte) dy});
+    }
+
+    /** İlk iki parmağın orta noktası. */
+    private void centroid(MotionEvent e, int skip) {
+        float sx = 0, sy = 0;
+        int n = 0;
+        for (int i = 0; i < e.getPointerCount() && n < 2; i++) {
+            if (i == skip) continue;
+            sx += e.getX(i);
+            sy += e.getY(i);
+            n++;
+        }
+        if (n == 0) return;
+        tLastX = sx / n;
+        tLastY = sy / n;
+    }
+
+    /**
+     * Tek parmak: bilgisayardaki sanal monitörde fare gibi çalışır (fare tuşu, parmak
+     * kıpırdayınca ya da kısa süre basılı kalınca basılır; böylece kaydırmadan önce tıklama olmaz).
+     * İki parmak: sürükleyince tekerlek kaydırması.
+     */
+    @Override
+    public boolean onTouchEvent(MotionEvent e) {
+        if (getWidth() <= 0 || getHeight() <= 0 || videoW <= 0) return false;
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                removeCallbacks(holdPress);
+                tDownX = e.getX();
+                tDownY = e.getY();
+                tPending = true;
+                tPressed = false;
+                tScrolling = false;
+                postDelayed(holdPress, HOLD_MS);
+                break;
+            case MotionEvent.ACTION_POINTER_DOWN:
+                removeCallbacks(holdPress);
+                if (tPressed) { // zaten sürüklüyorduk: bırak, sonra kaydırmaya geç
+                    sendTouch(2, e.getX(0), e.getY(0));
+                    tPressed = false;
+                }
+                tPending = false;
+                if (!tScrolling) {
+                    tScrolling = true;
+                    tAccX = 0;
+                    tAccY = 0;
+                    centroid(e, -1);
+                    // İmleç kaydırılacak pencerenin üstüne gelsin (tuşsuz hareket).
+                    sendTouch(1, tLastX, tLastY);
+                } else {
+                    centroid(e, -1);
+                }
+                break;
+            case MotionEvent.ACTION_POINTER_UP:
+                if (tScrolling) centroid(e, e.getActionIndex()); // kalan parmaklardan taban çizgisi
+                break;
+            case MotionEvent.ACTION_MOVE:
+                if (tScrolling) {
+                    float ox = tLastX, oy = tLastY;
+                    centroid(e, -1);
+                    // parmak aşağı = içerik aşağı = tekerlek yukarı
+                    tAccY += (tLastY - oy) * SCROLL_GAIN;
+                    tAccX -= (tLastX - ox) * SCROLL_GAIN;
+                    int dy = (int) tAccY;
+                    int dx = (int) tAccX;
+                    if (dx != 0 || dy != 0) {
+                        tAccX -= dx;
+                        tAccY -= dy;
+                        sendScroll(dx, dy);
+                    }
+                } else if (tPending) {
+                    float slop = android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop();
+                    if (Math.abs(e.getX() - tDownX) > slop || Math.abs(e.getY() - tDownY) > slop) {
+                        removeCallbacks(holdPress);
+                        pressNow(tDownX, tDownY);
+                        sendTouch(1, e.getX(), e.getY());
+                    }
+                } else if (tPressed) {
+                    sendTouch(1, e.getX(), e.getY());
+                }
+                break;
+            case MotionEvent.ACTION_UP:
+                removeCallbacks(holdPress);
+                if (tScrolling) {
+                    // kaydırma bitti; tıklama yok
+                } else if (tPending) { // kısa dokunuş = tıklama
+                    pressNow(tDownX, tDownY);
+                    sendTouch(2, tDownX, tDownY);
+                } else if (tPressed) {
+                    sendTouch(2, e.getX(), e.getY());
+                }
+                tPending = tPressed = tScrolling = false;
+                break;
+            case MotionEvent.ACTION_CANCEL:
+                removeCallbacks(holdPress);
+                if (tPressed) sendTouch(2, e.getX(), e.getY());
+                tPending = tPressed = tScrolling = false;
+                break;
+            default:
+                break;
+        }
         return true;
     }
 
@@ -324,6 +508,10 @@ public class StreamView extends SurfaceView implements SurfaceHolder.Callback {
                 out = s.getOutputStream();
                 if (gen != generation) return;
                 post("Bağlandı", true);
+                avcQueue.clear();
+                sendHello(); // ilk JPEG çizilmeden önce
+                // Yeniden bağlanınca PC görüntü durumunu bilmez: Stream Deck modundaysak bildir.
+                if (!videoEnabled) writeAsync(new byte[]{C_VIDEO, 0});
 
                 DataInputStream in = new DataInputStream(
                         new BufferedInputStream(s.getInputStream(), 64 * 1024));
@@ -340,6 +528,17 @@ public class StreamView extends SurfaceView implements SurfaceHolder.Callback {
                                 if (listener != null) listener.onConfig(json);
                             }
                         });
+                    } else if (kind == MSG_STATUS) {
+                        final String json = new String(data, "UTF-8");
+                        ui.post(new Runnable() {
+                            public void run() {
+                                if (listener != null) listener.onPcStatus(json);
+                            }
+                        });
+                    } else if (kind == MSG_AVC) {
+                        rxFrames++;
+                        rxBytes += len;
+                        avcQueue.add(data); // PC en fazla 4 onaysız kare yolladığından sınırlı
                     } else if (kind == MSG_FRAME) {
                         rxFrames++;
                         rxBytes += len;
@@ -394,6 +593,10 @@ public class StreamView extends SurfaceView implements SurfaceHolder.Callback {
                 jpeg = pendingJpeg;
                 seq = pendingSeq;
                 pendingJpeg = null;
+            }
+            if (avcMode) { // H.264 modunda JPEG çizilmez
+                sendAck();
+                continue;
             }
 
             Bitmap target = null;
@@ -452,6 +655,7 @@ public class StreamView extends SurfaceView implements SurfaceHolder.Callback {
         int lastRx = rxFrames;
         long lastRxBytes = rxBytes;
         long windowStart = SystemClock.uptimeMillis();
+        int statWindows = 0;
 
         while (gen == generation) {
             Bitmap fresh = null;
@@ -479,7 +683,7 @@ public class StreamView extends SurfaceView implements SurfaceHolder.Callback {
                     applyVideoSize(shown.getWidth(), shown.getHeight());
                 }
             }
-            if (shown != null && (fresh != null || wantRedraw)) {
+            if (shown != null && !avcMode && (fresh != null || wantRedraw)) {
                 long t1 = System.nanoTime();
                 draw(shown);
                 drawNs += System.nanoTime() - t1;
@@ -493,7 +697,8 @@ public class StreamView extends SurfaceView implements SurfaceHolder.Callback {
                 long rxb = rxBytes;
                 int decoded = decodedCount.getAndSet(0);
                 long dns = decodeNs.getAndSet(0);
-                final String text = String.format(
+                drawn += avcShown.getAndSet(0);
+                final String text = (avcMode ? "H.264 · " : "JPEG · ") + String.format(
                         "ağ %d/sn · çözülen %d/sn · çizilen %d/sn · çözme %d ms · çizim %d ms · %d KB/kare · %.1f Mbit/sn",
                         Math.round((rx - lastRx) / secs),
                         Math.round(decoded / secs),
@@ -502,6 +707,7 @@ public class StreamView extends SurfaceView implements SurfaceHolder.Callback {
                         drawn == 0 ? 0 : drawNs / drawn / 1000000,
                         rx == lastRx ? 0 : (rxb - lastRxBytes) / (rx - lastRx) / 1024,
                         (rxb - lastRxBytes) * 8 / secs / 1e6);
+                if (++statWindows % 5 == 0 && (rx != lastRx || decoded > 0)) sendLog(text);
                 lastRx = rx;
                 lastRxBytes = rxb;
                 drawn = 0;
@@ -514,6 +720,90 @@ public class StreamView extends SurfaceView implements SurfaceHolder.Callback {
                 });
             }
         }
+    }
+
+    // ---- H.264 (MediaCodec → Surface) ----
+
+    private final AvcDecoder.Listener avcListener = new AvcDecoder.Listener() {
+        public void onSize(int w, int h) {
+            if (w != videoW || h != videoH) applyVideoSize(w, h);
+        }
+
+        public void onFrame(long latencyNs) {
+            decodedCount.incrementAndGet();
+            decodeNs.addAndGet(latencyNs);
+            avcFails = 0;
+        }
+
+        public void onRendered() {
+            avcShown.incrementAndGet();
+        }
+    };
+
+    private void avcLoop(int gen) {
+        Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY);
+        AvcDecoder dec = null;
+        try {
+            while (gen == generation) {
+                if (dec != null && dec.isClosed()) dec = null; // yüzey gitti / stop()
+                byte[] au = avcQueue.poll();
+                if (au == null) {
+                    if (dec != null) {
+                        try {
+                            dec.drain(5000);
+                        } catch (RuntimeException e) {
+                            dec.release();
+                            dec = null;
+                            avcFailed(false);
+                            continue;
+                        }
+                        au = avcQueue.poll();
+                    } else {
+                        try {
+                            au = avcQueue.poll(100, TimeUnit.MILLISECONDS);
+                        } catch (InterruptedException e) {
+                            return;
+                        }
+                    }
+                    if (au == null) continue;
+                }
+                boolean key = au.length > 1 && (au[0] & 1) != 0;
+                if (!avcMode || !surfaceReady || au.length < 2 || (dec == null && !key)) {
+                    sendAck(); // at (çözücü yok / yüzey yok / anahtar kare bekleniyor)
+                    continue;
+                }
+                if (dec == null) {
+                    try {
+                        // shortcut: ipucu boyutu; gerçek boyut çıktı biçiminden gelir
+                        dec = AvcDecoder.open(getHolder().getSurface(), au, 1,
+                                videoW > 0 ? videoW : 1280, videoH > 0 ? videoH : 720, avcListener);
+                        curDec = dec;
+                    } catch (Exception e) { // configure: yüzey CPU ile kullanılmış olabilir
+                        avcBroken = true;
+                        sendHello(); // merhaba(0)
+                        sendAck();
+                        continue;
+                    }
+                }
+                try {
+                    dec.feed(au, 1);
+                } catch (RuntimeException e) {
+                    dec.release();
+                    dec = null;
+                    avcFailed(false);
+                }
+                sendAck();
+            }
+        } finally {
+            if (dec != null) dec.release();
+            if (curDec == dec) curDec = null;
+        }
+    }
+
+    /** Çalışma hatası: bir kez yeniden dene (merhaba(1) → IDR), ikincisinde JPEG'e dön. */
+    private void avcFailed(boolean configure) {
+        if (configure || ++avcFails >= 2) avcBroken = true;
+        sendHello();
     }
 
     /** Video boyutu değişince yüzeyi o boyuta sabitle ve yerleşimi yenile. */

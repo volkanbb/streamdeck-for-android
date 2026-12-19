@@ -2,37 +2,54 @@
 //!
 //! PC → tablet çerçevesi: [tür: u8][uzunluk: u32 büyük-endian][veri]
 //!   1 = JPEG kare, 2 = canlı tut (veri yok), 4 = tuş ayarı (JSON)
+//!   5 = H.264 kare: [bayrak u8 (bit0 = anahtar kare)][Annex B erişim birimi]
+//!   6 = PC durumu (JSON, ~saniyede bir; işlemci, bellek, çalan medya)
 //!
 //! tablet → PC mesajları: [tür: u8][yük]
 //!   3 = kare işlendi (yük yok; akış kontrolü)
 //!   4 = dokunma: eylem u8 (0 bas, 1 sürükle, 2 bırak), x u16, y u16 (0..65535, büyük-endian)
 //!   5 = tuşa basıldı: id u32
 //!   6 = ayarı kaydet: uzunluk u32 + JSON
+//!   7 = kaydırma: dx i16, dy i16 (120 = bir tekerlek tıkı)
+//!   8 = merhaba: yetenek u8 (bit0 = H.264 çözebilir); tekrar gönderilebilir
+//!   9 = görüntü: u8 (0 = kare gönderme, 1 = gönder)
+//!  10 = medya: u8 (0 önceki, 1 oynat/duraklat, 2 sonraki)
+//!  11 = günlük: uzunluk u16 + UTF-8 metin (tablet ölçümleri; sunucu günlüğüne yazılır)
 //!
 //! Akış kontrolü: işlenmemiş (yolda olan) kare sayısı MAX_INFLIGHT'i geçerse yeni kare
 //! gönderilmez. Böylece yavaş WiFi/tablet için kuyruk ve gecikme birikmez; kare hızı
-//! kendiliğinden tabletin gerçek hızına uyar.
+//! kendiliğinden tabletin gerçek hızına uyar. H.264'te kare atlanamaz (P-kareler öncekine
+//! dayanır): kodlayıcı yalnızca istemci beklerken kodlar; yine de atlanırsa anahtar kare istenir.
 
 use std::io::{BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::actions;
 use crate::config;
-use crate::hub::{Event, FrameHub};
+use crate::hub::{Event, FrameHub, Seen, Want};
 use crate::input::Input;
 
 // PC → tablet
 const MSG_FRAME: u8 = 1;
 const MSG_PING: u8 = 2;
 const MSG_CONFIG: u8 = 4;
+const MSG_AVC: u8 = 5;
+const MSG_STATUS: u8 = 6;
 // tablet → PC
 const C_ACK: u8 = 3;
 const C_TOUCH: u8 = 4;
 const C_PRESS: u8 = 5;
 const C_SET_CONFIG: u8 = 6;
+/// Kaydırma: `dx i16, dy i16` (büyük-endian), 120 = bir tekerlek tıkı.
+/// dy > 0 yukarı, dx > 0 sağa kaydırır.
+const C_SCROLL: u8 = 7;
+const C_HELLO: u8 = 8;
+const C_VIDEO: u8 = 9;
+const C_MEDIA: u8 = 10;
+const C_LOG: u8 = 11;
 
 /// Aynı anda yoldaki en fazla kare: tabletin paralel çözücü sayısı (3) + sırada bekleyen 1.
 const MAX_INFLIGHT: usize = 4;
@@ -50,6 +67,12 @@ struct Gate {
     inflight: Mutex<usize>,
     cv: Condvar,
     alive: AtomicBool,
+    /// Tablet H.264 çözebildiğini bildirdi (ve sunucu destekliyor).
+    avc: AtomicBool,
+    /// Tablet görüntü istiyor (Stream Deck modunda kapatır).
+    video: AtomicBool,
+    /// Bir sonraki H.264 karesi anahtar kare olmalı (öncesi atlanır).
+    need_key: AtomicBool,
 }
 
 impl Gate {
@@ -95,6 +118,52 @@ fn read_client(rd: TcpStream, gate: &Gate, ctx: &Ctx) {
                         i.touch(action, x, y);
                         pointer_down = action != 2;
                     }
+                }
+                C_SCROLL => {
+                    let mut b = [0u8; 4];
+                    r.read_exact(&mut b)?;
+                    if let Some(i) = &ctx.input {
+                        i.scroll(
+                            i16::from_be_bytes([b[0], b[1]]) as i32,
+                            i16::from_be_bytes([b[2], b[3]]) as i32,
+                        );
+                    }
+                }
+                C_HELLO => {
+                    let mut b = [0u8; 1];
+                    r.read_exact(&mut b)?;
+                    let avc = b[0] & 1 != 0 && ctx.hub.avc_supported();
+                    println!("tablet yetenekleri: {:#04x} -> {}", b[0], if avc { "H.264" } else { "JPEG" });
+                    if avc {
+                        gate.need_key.store(true, Ordering::Relaxed);
+                        ctx.hub.request_keyframe();
+                    }
+                    gate.avc.store(avc, Ordering::Relaxed);
+                }
+                C_VIDEO => {
+                    let mut b = [0u8; 1];
+                    r.read_exact(&mut b)?;
+                    let on = b[0] != 0;
+                    if on && !gate.video.load(Ordering::Relaxed) {
+                        // Kapalıyken kareler atlandı: H.264 zinciri yeniden başlasın.
+                        gate.need_key.store(true, Ordering::Relaxed);
+                        ctx.hub.request_keyframe();
+                    }
+                    gate.video.store(on, Ordering::Relaxed);
+                }
+                C_MEDIA => {
+                    let mut b = [0u8; 1];
+                    r.read_exact(&mut b)?;
+                    let input = ctx.input.clone();
+                    let cmd = b[0];
+                    std::thread::spawn(move || actions::media(input.as_deref(), cmd));
+                }
+                C_LOG => {
+                    let mut b = [0u8; 2];
+                    r.read_exact(&mut b)?;
+                    let mut buf = vec![0u8; u16::from_be_bytes(b) as usize];
+                    r.read_exact(&mut buf)?;
+                    println!("tablet: {}", String::from_utf8_lossy(&buf));
                 }
                 C_PRESS => {
                     let id = read_u32(&mut r)?;
@@ -164,6 +233,7 @@ fn serve_client(mut s: TcpStream, ctx: Arc<Ctx>) {
 
     let gate = Arc::new(Gate::default());
     gate.alive.store(true, Ordering::Relaxed);
+    gate.video.store(true, Ordering::Relaxed);
 
     if let Ok(rd) = s.try_clone() {
         let gate = gate.clone();
@@ -171,39 +241,91 @@ fn serve_client(mut s: TcpStream, ctx: Arc<Ctx>) {
         std::thread::spawn(move || read_client(rd, &gate, &ctx));
     }
 
-    let (mut seq, mut cfg_ver) = (0u64, 0u64);
+    let mut seen = Seen::default();
+    let mut mode = Want::None;
+    let mut last_avc = 0u64; // gönderilen son H.264 karesinin sırası
+    let mut last_send = Instant::now();
+    let mut gate_closed_since: Option<Instant> = None;
     while gate.alive.load(Ordering::Relaxed) {
-        // Kapı: çok fazla işlenmemiş kare varsa bekle.
-        {
+        // Kapı: çok fazla işlenmemiş kare varsa yeni kare isteme (ayar/durum yine gider).
+        let open = {
             let mut n = gate.inflight.lock().unwrap();
-            if *n >= MAX_INFLIGHT {
-                let (g, t) = gate.cv.wait_timeout(n, Duration::from_secs(1)).unwrap();
-                n = g;
-                if t.timed_out() && *n >= MAX_INFLIGHT {
+            if *n < MAX_INFLIGHT {
+                gate_closed_since = None;
+                true
+            } else {
+                let since = *gate_closed_since.get_or_insert_with(Instant::now);
+                if since.elapsed() >= Duration::from_secs(1) {
                     // Onay kaybolmuş olabilir; kendini toparla.
                     *n = 0;
+                    gate_closed_since = None;
+                }
+                false
+            }
+        };
+        let video = gate.video.load(Ordering::Relaxed);
+        let avc = gate.avc.load(Ordering::Relaxed);
+        let new_mode = match (video, avc) {
+            (false, _) => Want::None,
+            (true, false) => Want::Jpeg,
+            (true, true) => Want::Avc,
+        };
+        ctx.hub.mode_changed(mode, new_mode);
+        mode = new_mode;
+        let want = if open { mode } else { Want::None };
+
+        // Kapı kapalıyken onay gelince hemen fark etmek için kısa aralıkla yokla.
+        let timeout = Duration::from_millis(if open { 250 } else { 10 });
+        if want == Want::Avc {
+            ctx.hub.avc_waiting_add(1);
+        }
+        let ev = ctx.hub.wait_event(&seen, want, timeout);
+        if want == Want::Avc {
+            ctx.hub.avc_waiting_add(-1);
+        }
+        let res = match ev {
+            Some(Event::Frame(n, j)) => {
+                seen.seq = n;
+                *gate.inflight.lock().unwrap() += 1;
+                Some(send(&mut s, MSG_FRAME, &j))
+            }
+            Some(Event::Avc(n, a, key)) => {
+                seen.avc_seq = n;
+                // Atlanan kare varsa (ya da yeni başladıysak) zincir kopuk: anahtar kare bekle.
+                if !key && (n != last_avc + 1 || gate.need_key.load(Ordering::Relaxed)) {
+                    gate.need_key.store(true, Ordering::Relaxed);
+                    ctx.hub.request_keyframe();
+                    None
+                } else {
+                    gate.need_key.store(false, Ordering::Relaxed);
+                    last_avc = n;
+                    *gate.inflight.lock().unwrap() += 1;
+                    let mut buf = Vec::with_capacity(a.len() + 1);
+                    buf.push(key as u8);
+                    buf.extend_from_slice(&a);
+                    Some(send(&mut s, MSG_AVC, &buf))
                 }
             }
-            if *n >= MAX_INFLIGHT {
-                continue;
-            }
-        }
-        let ok = match ctx.hub.wait_event(seq, cfg_ver, Duration::from_secs(1)) {
-            Some(Event::Frame(n, j)) => {
-                seq = n;
-                *gate.inflight.lock().unwrap() += 1;
-                send(&mut s, MSG_FRAME, &j).is_ok()
-            }
             Some(Event::Config(v, c)) => {
-                cfg_ver = v;
-                send(&mut s, MSG_CONFIG, c.as_bytes()).is_ok()
+                seen.cfg_ver = v;
+                Some(send(&mut s, MSG_CONFIG, c.as_bytes()))
             }
-            None => send(&mut s, MSG_PING, &[]).is_ok(),
+            Some(Event::Status(v, j)) => {
+                seen.status_ver = v;
+                Some(send(&mut s, MSG_STATUS, j.as_bytes()))
+            }
+            None if last_send.elapsed() >= Duration::from_secs(1) => {
+                Some(send(&mut s, MSG_PING, &[]))
+            }
+            None => None,
         };
-        if !ok {
-            break;
+        match res {
+            Some(Ok(())) => last_send = Instant::now(),
+            Some(Err(_)) => break,
+            None => {}
         }
     }
+    ctx.hub.mode_changed(mode, Want::None);
     // Okuma iş parçacığını da sonlandır.
     let _ = s.shutdown(Shutdown::Both);
     println!("istemci ayrıldı: {peer}");

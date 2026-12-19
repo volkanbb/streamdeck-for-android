@@ -6,6 +6,19 @@ use std::process::{Command, Stdio};
 use crate::config::Button;
 use crate::input::{Input, parse_combo};
 
+/// Mini oynatıcı tuşları: 0 önceki, 1 oynat/duraklat, 2 sonraki (medya tuşu olarak).
+pub fn media(input: Option<&Input>, cmd: u8) {
+    let name = match cmd {
+        0 => "prev",
+        1 => "playpause",
+        2 => "next",
+        _ => return,
+    };
+    if let (Some(input), Some(codes)) = (input, parse_combo(name)) {
+        input.key_combo(&codes);
+    }
+}
+
 /// Komut için konsol penceresi açma.
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 

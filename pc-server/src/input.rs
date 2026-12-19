@@ -12,7 +12,8 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use evdev::uinput::VirtualDevice;
 use evdev::{
-    AbsInfo, AbsoluteAxisCode, AttributeSet, EventType, InputEvent, KeyCode, UinputAbsSetup,
+    AbsInfo, AbsoluteAxisCode, AttributeSet, EventType, InputEvent, KeyCode, RelativeAxisCode,
+    UinputAbsSetup,
 };
 
 const ABS_MAX: i32 = 65535;
@@ -34,6 +35,8 @@ struct Area {
 
 pub struct Input {
     pointer: Mutex<VirtualDevice>,
+    /// Tekerlek cihazı ve [dikey, yatay] için artakalan (120'lik tık) sayaçları.
+    wheel: Mutex<(VirtualDevice, [i32; 2])>,
     kbd: Mutex<VirtualDevice>,
     area: Mutex<Option<Area>>,
 }
@@ -60,6 +63,27 @@ impl Input {
             ))?
             .build()?;
 
+        // Tekerlek için ayrı fare cihazı: mutlak konumlu imleç cihazına tekerlek eklemek
+        // libinput'un onu yanlış sınıflandırmasına yol açabilir.
+        let mut rel = AttributeSet::<RelativeAxisCode>::new();
+        for a in [
+            RelativeAxisCode::REL_X,
+            RelativeAxisCode::REL_Y,
+            RelativeAxisCode::REL_WHEEL,
+            RelativeAxisCode::REL_HWHEEL,
+            RelativeAxisCode::REL_WHEEL_HI_RES,
+            RelativeAxisCode::REL_HWHEEL_HI_RES,
+        ] {
+            rel.insert(a);
+        }
+        let mut mbtns = AttributeSet::<KeyCode>::new();
+        mbtns.insert(KeyCode::BTN_LEFT);
+        let wheel = VirtualDevice::builder()?
+            .name("Tablet Ekran Tekerlek")
+            .with_keys(&mbtns)?
+            .with_relative_axes(&rel)?
+            .build()?;
+
         let mut keys = AttributeSet::<KeyCode>::new();
         for c in 1u16..249 {
             keys.insert(KeyCode::new(c));
@@ -71,6 +95,7 @@ impl Input {
 
         Ok(Self {
             pointer: Mutex::new(pointer),
+            wheel: Mutex::new((wheel, [0; 2])),
             kbd: Mutex::new(kbd),
             area: Mutex::new(None),
         })
@@ -119,6 +144,37 @@ impl Input {
             let _ = p.emit(&[ev(EventType::KEY, KeyCode::BTN_LEFT.0, 1)]);
         } else {
             let _ = p.emit(&evs);
+        }
+    }
+
+    /// Tekerlek kaydırması (imlecin altındaki pencereye gider). 120 = bir tık;
+    /// `dy` > 0 yukarı, `dx` > 0 sağa.
+    pub fn scroll(&self, dx: i32, dy: i32) {
+        let mut w = self.wheel.lock().unwrap();
+        let (dev, rem) = &mut *w;
+        let mut evs = Vec::new();
+        for (i, (hi, lo)) in [
+            (RelativeAxisCode::REL_WHEEL_HI_RES, RelativeAxisCode::REL_WHEEL),
+            (RelativeAxisCode::REL_HWHEEL_HI_RES, RelativeAxisCode::REL_HWHEEL),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let d = if i == 0 { dy } else { dx };
+            if d == 0 {
+                continue;
+            }
+            evs.push(ev(EventType::RELATIVE, hi.0, d));
+            // Düşük çözünürlüklü tık sayacı: her 120 birimde bir tık.
+            rem[i] += d;
+            let notches = rem[i] / 120;
+            if notches != 0 {
+                rem[i] -= notches * 120;
+                evs.push(ev(EventType::RELATIVE, lo.0, notches));
+            }
+        }
+        if !evs.is_empty() {
+            let _ = dev.emit(&evs);
         }
     }
 

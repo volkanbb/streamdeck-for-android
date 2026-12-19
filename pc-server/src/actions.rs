@@ -28,6 +28,22 @@ pub fn run(input: Option<&Input>, b: &Button) {
     }
 }
 
+/// Mini oynatıcı tuşları: 0 önceki, 1 oynat/duraklat, 2 sonraki (medya tuşu olarak).
+pub fn media(input: Option<&Input>, cmd: u8) {
+    if crate::status::media(cmd) {
+        return;
+    }
+    let name = match cmd {
+        0 => "prev",
+        1 => "playpause",
+        2 => "next",
+        _ => return,
+    };
+    if let (Some(input), Some(codes)) = (input, parse_combo(name)) {
+        input.key_combo(&codes);
+    }
+}
+
 /// Komutu ayrı bir süreç grubunda, sunucudan bağımsız başlatır.
 fn run_command(cmd: &str) {
     let child = Command::new("sh")

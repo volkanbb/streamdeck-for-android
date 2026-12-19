@@ -12,8 +12,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT,
     KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC,
     MOUSE_EVENT_FLAGS, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
-    MOUSEEVENTF_MOVE, MOUSEEVENTF_VIRTUALDESK, MOUSEINPUT, MapVirtualKeyW, SendInput,
-    VIRTUAL_KEY,
+    MOUSEEVENTF_HWHEEL, MOUSEEVENTF_MOVE, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT,
+    MapVirtualKeyW, SendInput, VIRTUAL_KEY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
@@ -158,6 +158,30 @@ impl Input {
             _ => {
                 send(&[mouse_input(mv, ax, ay)]);
             }
+        }
+    }
+
+    /// Tekerlek kaydırması (imlecin altındaki pencere). 120 = bir tık (WHEEL_DELTA);
+    /// `dy` > 0 yukarı, `dx` > 0 sağa. Windows'ta da aynı işaretler geçerlidir.
+    pub fn scroll(&self, dx: i32, dy: i32) {
+        let wheel = |flags: MOUSE_EVENT_FLAGS, amount: i32| INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dx: 0,
+                    dy: 0,
+                    mouseData: amount as _, // işaretli değer, DWORD olarak taşınır
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        if dy != 0 {
+            send(&[wheel(MOUSEEVENTF_WHEEL, dy)]);
+        }
+        if dx != 0 {
+            send(&[wheel(MOUSEEVENTF_HWHEEL, dx)]);
         }
     }
 
