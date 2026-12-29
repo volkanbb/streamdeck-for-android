@@ -1,5 +1,5 @@
 //! Yakalama/ağ iş parçacıkları arasındaki ortak durum: en son kare (JPEG ve/veya H.264),
-//! tuş ayarı ve PC durumu. Yavaş bir istemci kare biriktirmez: her zaman yalnızca en yenisi gönderilir.
+//! tuş ayarı, PC durumu ve albüm kapağı. Yavaş bir istemci kare biriktirmez: her zaman yalnızca en yenisi gönderilir.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -15,6 +15,8 @@ struct Inner {
     cfg: Option<Arc<String>>,
     status_ver: u64,
     status: Option<Arc<String>>,
+    art_ver: u64,
+    art: Option<Arc<Vec<u8>>>,
 }
 
 pub enum Event {
@@ -23,6 +25,8 @@ pub enum Event {
     Avc(u64, Arc<Vec<u8>>, bool),
     Config(u64, Arc<String>),
     Status(u64, Arc<String>),
+    /// Albüm kapağı: `[id u32 BE][görüntü baytları]`.
+    Art(u64, Arc<Vec<u8>>),
 }
 
 /// İstemcinin şu an hangi biçimde görüntü istediği.
@@ -40,6 +44,7 @@ pub struct Seen {
     pub avc_seq: u64,
     pub cfg_ver: u64,
     pub status_ver: u64,
+    pub art_ver: u64,
 }
 
 #[derive(Default)]
@@ -89,15 +94,26 @@ impl FrameHub {
         self.cv.notify_all();
     }
 
+    /// Albüm kapağını duyurur; `id` 0 ve boş `image` = kapak yok.
+    #[allow(dead_code)]
+    pub fn publish_art(&self, id: u32, image: &[u8]) {
+        let data = [&id.to_be_bytes()[..], image].concat();
+        let mut g = self.inner.lock().unwrap();
+        g.art_ver += 1;
+        g.art = Some(Arc::new(data));
+        self.cv.notify_all();
+    }
+
     pub fn config(&self) -> Option<Arc<String>> {
         self.inner.lock().unwrap().cfg.clone()
     }
 
-    /// Ayar, durum ya da (istenen biçimde) yeni kare gelene kadar en çok `timeout` bekler.
+    /// Ayar, kapak, durum ya da (istenen biçimde) yeni kare gelene kadar en çok `timeout` bekler.
     pub fn wait_event(&self, seen: &Seen, want: Want, timeout: Duration) -> Option<Event> {
         let fresh = |i: &Inner| {
             i.cfg_ver != seen.cfg_ver
                 || i.status_ver != seen.status_ver
+                || i.art_ver != seen.art_ver
                 || (want == Want::Jpeg && i.seq != seen.seq)
                 || (want == Want::Avc && i.avc_seq != seen.avc_seq)
         };
@@ -105,6 +121,9 @@ impl FrameHub {
         let (g, _) = self.cv.wait_timeout_while(g, timeout, |i| !fresh(i)).unwrap();
         if g.cfg_ver != seen.cfg_ver {
             return g.cfg.clone().map(|c| Event::Config(g.cfg_ver, c));
+        }
+        if g.art_ver != seen.art_ver {
+            return g.art.clone().map(|a| Event::Art(g.art_ver, a));
         }
         if g.status_ver != seen.status_ver {
             return g.status.clone().map(|s| Event::Status(g.status_ver, s));

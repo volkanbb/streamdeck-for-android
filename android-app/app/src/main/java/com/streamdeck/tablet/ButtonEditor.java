@@ -3,7 +3,10 @@ package com.streamdeck.tablet;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
+import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.view.Gravity;
+import android.widget.ImageView;
 import android.text.InputType;
 import android.view.View;
 import android.view.ViewGroup;
@@ -23,6 +26,15 @@ public class ButtonEditor {
         void onSave(Btn b);
 
         void onDelete(Btn b);
+    }
+
+    /** Galeriden resim seçtirir; sonuç base64 PNG (kare, küçük) ya da iptalde çağrılmaz. */
+    public interface ImagePicker {
+        void pick(ImageResult r);
+    }
+
+    public interface ImageResult {
+        void onImage(String base64, Bitmap preview);
     }
 
     private static final String[] TYPE_LABELS = {
@@ -63,7 +75,7 @@ public class ButtonEditor {
 
     /** `existing` null ise yeni tuş eklenir. */
     public static void show(final Activity act, final Btn existing, final int newId,
-                            final Callback cb) {
+                            final ImagePicker picker, final Callback cb) {
         final Btn work = existing != null ? new Btn(existing) : new Btn();
         if (existing == null) {
             work.id = newId;
@@ -161,6 +173,60 @@ public class ButtonEditor {
         markSwatches(frames, chosen[0]);
         col.addView(swatches);
 
+        col.addView(caption(ctx, "Simge veya resim"));
+        LinearLayout iconRow = new LinearLayout(ctx);
+        iconRow.setOrientation(LinearLayout.HORIZONTAL);
+        iconRow.setGravity(Gravity.CENTER_VERTICAL);
+        final TextView glyph = new TextView(ctx);
+        glyph.setTypeface(Icons.face(act));
+        glyph.setTextSize(28);
+        glyph.setGravity(Gravity.CENTER);
+        final ImageView pic = new ImageView(ctx);
+        pic.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        iconRow.addView(glyph, new LinearLayout.LayoutParams(dp(act, 48), dp(act, 48)));
+        iconRow.addView(pic, new LinearLayout.LayoutParams(dp(act, 48), dp(act, 48)));
+        final Runnable refresh = new Runnable() {
+            public void run() {
+                Bitmap bm = work.bitmap();
+                String g = Icons.glyph(work.icon);
+                pic.setImageBitmap(bm);
+                pic.setVisibility(bm != null ? View.VISIBLE : View.GONE);
+                glyph.setText(g != null ? g : "\uf00d"); // yok: çarpı
+                glyph.setAlpha(g != null ? 1f : 0.3f);
+                glyph.setVisibility(bm != null ? View.GONE : View.VISIBLE);
+            }
+        };
+        refresh.run();
+        iconRow.addView(smallButton(ctx, "Simge seç", new View.OnClickListener() {
+            public void onClick(View v) {
+                pickIcon(act, new IconChosen() {
+                    public void onIcon(String name) {
+                        work.icon = name;
+                        work.image = "";
+                        refresh.run();
+                    }
+                });
+            }
+        }));
+        iconRow.addView(smallButton(ctx, "Resim seç", new View.OnClickListener() {
+            public void onClick(View v) {
+                picker.pick(new ImageResult() {
+                    public void onImage(String b64, Bitmap preview) {
+                        work.image = b64;
+                        refresh.run();
+                    }
+                });
+            }
+        }));
+        iconRow.addView(smallButton(ctx, "Kaldır", new View.OnClickListener() {
+            public void onClick(View v) {
+                work.icon = "";
+                work.image = "";
+                refresh.run();
+            }
+        }));
+        col.addView(iconRow);
+
         ScrollView scroll = new ScrollView(ctx);
         scroll.addView(col);
 
@@ -202,6 +268,56 @@ public class ButtonEditor {
                         cb.onSave(work);
                     }
                 });
+    }
+
+    private interface IconChosen {
+        void onIcon(String name);
+    }
+
+    /** Simge ızgarası: dokununca seçilir ve kapanır. */
+    private static void pickIcon(Activity act, final IconChosen cb) {
+        AlertDialog.Builder b = new AlertDialog.Builder(act);
+        android.content.Context ctx = b.getContext();
+        LinearLayout col = new LinearLayout(ctx);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(act, 12), dp(act, 8), dp(act, 12), dp(act, 8));
+        final AlertDialog[] dlg = new AlertDialog[1];
+        int perRow = 8;
+        LinearLayout row = null;
+        for (int i = 0; i < Icons.ALL.length; i++) {
+            if (i % perRow == 0) {
+                row = new LinearLayout(ctx);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                col.addView(row);
+            }
+            final String name = Icons.ALL[i][0];
+            TextView t = new TextView(ctx);
+            t.setTypeface(Icons.face(act));
+            t.setText(Icons.ALL[i][1]);
+            t.setTextSize(26);
+            t.setGravity(Gravity.CENTER);
+            t.setContentDescription(name);
+            t.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    cb.onIcon(name);
+                    dlg[0].dismiss();
+                }
+            });
+            row.addView(t, new LinearLayout.LayoutParams(dp(act, 52), dp(act, 52)));
+        }
+        ScrollView sv = new ScrollView(ctx);
+        sv.addView(col);
+        dlg[0] = b.setTitle("Simge seç").setView(sv).setNegativeButton("İptal", null).create();
+        dlg[0].show();
+    }
+
+    private static android.widget.Button smallButton(android.content.Context ctx, String text,
+                                                     View.OnClickListener l) {
+        android.widget.Button b = new android.widget.Button(ctx,
+                null, android.R.attr.borderlessButtonStyle);
+        b.setText(text);
+        b.setOnClickListener(l);
+        return b;
     }
 
     private static void markSwatches(FrameLayout[] frames, String chosen) {

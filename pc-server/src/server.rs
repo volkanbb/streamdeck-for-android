@@ -3,7 +3,9 @@
 //! PC → tablet çerçevesi: [tür: u8][uzunluk: u32 büyük-endian][veri]
 //!   1 = JPEG kare, 2 = canlı tut (veri yok), 4 = tuş ayarı (JSON)
 //!   5 = H.264 kare: [bayrak u8 (bit0 = anahtar kare)][Annex B erişim birimi]
-//!   6 = PC durumu (JSON, ~saniyede bir; işlemci, bellek, çalan medya)
+//!   6 = PC durumu (JSON, ~saniyede bir; işlemci, bellek, çalan medya;
+//!       `media.art` = kapak kimliği | null, `media.vol` = uygulama sesi 0-100 | null)
+//!   7 = albüm kapağı: [id u32][PNG/JPEG baytları] (kapak yoksa id = 0, bayt yok)
 //!
 //! tablet → PC mesajları: [tür: u8][yük]
 //!   3 = kare işlendi (yük yok; akış kontrolü)
@@ -15,6 +17,7 @@
 //!   9 = görüntü: u8 (0 = kare gönderme, 1 = gönder)
 //!  10 = medya: u8 (0 önceki, 1 oynat/duraklat, 2 sonraki)
 //!  11 = günlük: uzunluk u16 + UTF-8 metin (tablet ölçümleri; sunucu günlüğüne yazılır)
+//!  12 = çalan uygulamanın sesi: yüzde u8 (0-100; yalnızca Linux)
 //!
 //! Akış kontrolü: işlenmemiş (yolda olan) kare sayısı MAX_INFLIGHT'i geçerse yeni kare
 //! gönderilmez. Böylece yavaş WiFi/tablet için kuyruk ve gecikme birikmez; kare hızı
@@ -38,6 +41,7 @@ const MSG_PING: u8 = 2;
 const MSG_CONFIG: u8 = 4;
 const MSG_AVC: u8 = 5;
 const MSG_STATUS: u8 = 6;
+const MSG_ART: u8 = 7;
 // tablet → PC
 const C_ACK: u8 = 3;
 const C_TOUCH: u8 = 4;
@@ -50,6 +54,7 @@ const C_HELLO: u8 = 8;
 const C_VIDEO: u8 = 9;
 const C_MEDIA: u8 = 10;
 const C_LOG: u8 = 11;
+const C_APPVOL: u8 = 12;
 
 /// Aynı anda yoldaki en fazla kare: tabletin paralel çözücü sayısı (3) + sırada bekleyen 1.
 const MAX_INFLIGHT: usize = 4;
@@ -157,6 +162,12 @@ fn read_client(rd: TcpStream, gate: &Gate, ctx: &Ctx) {
                     let input = ctx.input.clone();
                     let cmd = b[0];
                     std::thread::spawn(move || actions::media(input.as_deref(), cmd));
+                }
+                C_APPVOL => {
+                    let mut b = [0u8; 1];
+                    r.read_exact(&mut b)?;
+                    let percent = b[0].min(100);
+                    std::thread::spawn(move || actions::app_volume(percent));
                 }
                 C_LOG => {
                     let mut b = [0u8; 2];
@@ -313,6 +324,10 @@ fn serve_client(mut s: TcpStream, ctx: Arc<Ctx>) {
             Some(Event::Status(v, j)) => {
                 seen.status_ver = v;
                 Some(send(&mut s, MSG_STATUS, j.as_bytes()))
+            }
+            Some(Event::Art(v, a)) => {
+                seen.art_ver = v;
+                Some(send(&mut s, MSG_ART, &a))
             }
             None if last_send.elapsed() >= Duration::from_secs(1) => {
                 Some(send(&mut s, MSG_PING, &[]))

@@ -1,6 +1,7 @@
 package com.streamdeck.tablet;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
@@ -40,6 +41,12 @@ public class DeckView extends View {
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint small = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint glyph = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint bmp = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final Path clip = new Path();
+    private final RectF dst = new RectF();
+    private int accent = Glass.DEFAULT_ACCENT;
     private final RectF rect = new RectF();
     private final Path chevron = new Path();
 
@@ -88,11 +95,24 @@ public class DeckView extends View {
         stroke.setStrokeWidth(2 * density);
         stroke.setStrokeCap(Paint.Cap.ROUND);
         stroke.setStrokeJoin(Paint.Join.ROUND);
-        setBackgroundColor(0xFF10151A);
+        small.setColor(0xE6FFFFFF);
+        small.setTextAlign(Paint.Align.CENTER);
+        small.setTextSize(12 * density);
+        glyph.setColor(0xFFFFFFFF);
+        glyph.setTextAlign(Paint.Align.CENTER);
+        glyph.setTypeface(Icons.face(context));
+        setBackground(new Glass());
     }
 
     public void setListener(Listener l) {
         listener = l;
+    }
+
+    /** Kapak rengi: şerit arka planı ve mod düğmesi buna boyanır. */
+    public void setAccent(int c) {
+        accent = c;
+        if (getBackground() instanceof Glass) ((Glass) getBackground()).setAccent(c);
+        invalidate();
     }
 
     /** Izgara modu: çok satır, büyük hücre ve yazı. Mod düğmesi gizlenir. */
@@ -101,6 +121,9 @@ public class DeckView extends View {
         modeButton = !on;
         minCellW = (on ? 150 : 120) * density;
         text.setTextSize((on ? 21 : 15) * density);
+        small.setTextSize((on ? 16 : 12) * density);
+        // ızgarada arka planı üst görünüm (DeckModeView) çizer
+        setBackground(on ? null : new Glass());
         relayout();
         invalidate();
     }
@@ -132,7 +155,27 @@ public class DeckView extends View {
         rows = grid ? Math.max(1, (int) ((getHeight() - 2 * pad + gap) / (minCellH + gap))) : 1;
         cellH = (getHeight() - 2 * pad - gap * (rows - 1)) / rows;
         int maxCols = Math.max(1, (int) ((avail + gap) / (minCellW + gap)));
-        if (total <= rows * maxCols) {
+        if (grid && total <= rows * maxCols) {
+            // Stream Deck görünümü: hücreler kareye en yakın olacak sütun/satır sayısı
+            int maxRows = rows;
+            float best = Float.MAX_VALUE;
+            for (int c = 1; c <= maxCols; c++) {
+                int r = (total + c - 1) / c;
+                if (r > maxRows) continue;
+                float cw = (avail - gap * (c - 1)) / c;
+                float ch = (getHeight() - 2 * pad - gap * (r - 1)) / r;
+                float score = Math.abs((float) Math.log(cw / ch));
+                if (score < best) {
+                    best = score;
+                    cols = c;
+                    rows = r;
+                }
+            }
+            paged = false;
+            cellH = (getHeight() - 2 * pad - gap * (rows - 1)) / rows;
+            cellW = (avail - gap * (cols - 1)) / cols;
+            first = 0;
+        } else if (total <= rows * maxCols) {
             paged = false;
             cols = grid ? Math.min(maxCols, (total + rows - 1) / rows) : total;
             cellW = (avail - gap * (cols - 1)) / cols;
@@ -180,25 +223,18 @@ public class DeckView extends View {
 
     @Override
     protected void onDraw(Canvas c) {
-        float radius = 10 * density;
+        float radius = 14 * density;
         for (int slot = 0; slot < visible; slot++) {
             int idx = first + slot;
             if (idx >= total()) break;
             cellRect(slot, rect);
             boolean pressed = idx == downCell;
             if (idx < buttons.size()) {
-                Btn b = buttons.get(idx);
-                fill.setColor(b.colorInt());
-                c.drawRoundRect(rect, radius, radius, fill);
-                if (pressed) {
-                    fill.setColor(0x55FFFFFF);
-                    c.drawRoundRect(rect, radius, radius, fill);
-                }
-                drawLabel(c, b.label, rect);
+                drawTile(c, buttons.get(idx), rect, radius, pressed);
             } else {
-                // "+" hücresi
-                stroke.setColor(pressed ? 0xFFFFFFFF : 0xFF78909C);
-                c.drawRoundRect(rect, radius, radius, stroke);
+                // "+" hücresi: renksiz cam
+                Glass.panel(c, rect, radius, 0, pressed, density);
+                stroke.setColor(pressed ? 0xFFFFFFFF : 0x99FFFFFF);
                 float cx = rect.centerX();
                 float cy = rect.centerY();
                 float s = 14 * density;
@@ -216,9 +252,8 @@ public class DeckView extends View {
     private void drawArrow(Canvas c, boolean left, boolean enabled, boolean pressed) {
         float l = left ? left0 : getWidth() - pad - arrowW;
         rect.set(l, pad, l + arrowW, getHeight() - pad);
-        fill.setColor(pressed && enabled ? 0xFF37474F : 0xFF1C242B);
-        c.drawRoundRect(rect, 10 * density, 10 * density, fill);
-        stroke.setColor(enabled ? 0xFFFFFFFF : 0xFF37474F);
+        Glass.panel(c, rect, 14 * density, 0, pressed && enabled, density);
+        stroke.setColor(enabled ? 0xFFFFFFFF : 0x40FFFFFF);
         float cx = rect.centerX();
         float cy = rect.centerY();
         float w = 7 * density;
@@ -239,8 +274,7 @@ public class DeckView extends View {
     /** Sol mod düğmesi: çift sol ok (Stream Deck moduna geç). */
     private void drawModeButton(Canvas c) {
         rect.set(pad, pad, pad + arrowW, getHeight() - pad);
-        fill.setColor(downCell == MODE ? 0xFF2E7D9A : 0xFF1F5F7A);
-        c.drawRoundRect(rect, 10 * density, 10 * density, fill);
+        Glass.panel(c, rect, 14 * density, accent, downCell == MODE, density);
         stroke.setColor(0xFFFFFFFF);
         float cy = rect.centerY();
         float w = 6 * density;
@@ -252,6 +286,39 @@ public class DeckView extends View {
             chevron.lineTo(cx - w, cy);
             chevron.lineTo(cx + w, cy + h);
             c.drawPath(chevron, stroke);
+        }
+    }
+
+    /** Cam tuş: resim ya da simge varsa ortada büyük, etiket altta küçük; yoksa yalnız etiket. */
+    private void drawTile(Canvas c, Btn b, RectF r, float radius, boolean pressed) {
+        Glass.panel(c, r, radius, b.colorInt(), pressed, density);
+        Bitmap bm = b.bitmap();
+        String g = bm == null ? Icons.glyph(b.icon) : null;
+        if (bm == null && g == null) {
+            drawLabel(c, b.label, r);
+            return;
+        }
+        boolean hasLabel = b.label.length() > 0;
+        float labelH = hasLabel ? small.getFontSpacing() + 6 * density : 0;
+        float s = Math.min(r.width() - 16 * density, r.height() - labelH - 14 * density);
+        s = Math.min(s, (grid ? 72 : 44) * density);
+        float cx = r.centerX(), cy = r.top + (r.height() - labelH) / 2 + (hasLabel ? 3 * density : 0);
+        if (bm != null) {
+            dst.set(cx - s / 2, cy - s / 2, cx + s / 2, cy + s / 2);
+            c.save();
+            clip.reset();
+            clip.addRoundRect(dst, 10 * density, 10 * density, Path.Direction.CW);
+            c.clipPath(clip);
+            c.drawBitmap(bm, null, dst, bmp);
+            c.restore();
+        } else {
+            glyph.setTextSize(s * 0.8f);
+            Paint.FontMetrics fm = glyph.getFontMetrics();
+            c.drawText(g, cx, cy - (fm.ascent + fm.descent) / 2, glyph);
+        }
+        if (hasLabel) {
+            String l = DeckModeView.fit(b.label, small, r.width() - 12 * density);
+            c.drawText(l, cx, r.bottom - 8 * density - small.descent(), small);
         }
     }
 

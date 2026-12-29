@@ -11,6 +11,8 @@ public class PcStatus {
     public boolean hasMedia;
     public String title, artist, album, status, player;
     public double pos = Double.NaN, len = Double.NaN;
+    /** Çalan uygulamanın ses düzeyi 0–100; bilinmiyorsa NaN. */
+    public double vol = Double.NaN;
 
     public boolean playing() {
         return "Playing".equals(status);
@@ -40,6 +42,7 @@ public class PcStatus {
                 s.player = str(m, "player");
                 s.pos = num(m, "pos");
                 s.len = num(m, "len");
+                s.vol = num(m, "vol");
             }
             return s;
         } catch (JSONException e) {

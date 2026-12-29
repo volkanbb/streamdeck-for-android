@@ -1,6 +1,9 @@
 package com.streamdeck.tablet;
 
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.util.Base64;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -23,6 +26,12 @@ public class Btn {
     public String color = "#455A64";
     public String type = KEYS;
     public String value = "";
+    /** FontAwesome simge adı (Icons) ya da boş. */
+    public String icon = "";
+    /** Base64 PNG/JPEG ya da boş; varsa simgenin yerine çizilir. */
+    public String image = "";
+    private Bitmap bitmap;
+    private String bitmapOf;
 
     public Btn() {
     }
@@ -33,6 +42,23 @@ public class Btn {
         color = o.color;
         type = o.type;
         value = o.value;
+        icon = o.icon;
+        image = o.image;
+    }
+
+    /** Tuş resmi (önbellekli); yoksa ya da bozuksa null. */
+    public Bitmap bitmap() {
+        if (image.length() == 0) return null;
+        if (!image.equals(bitmapOf)) {
+            bitmapOf = image;
+            try {
+                byte[] b = Base64.decode(image, Base64.DEFAULT);
+                bitmap = BitmapFactory.decodeByteArray(b, 0, b.length);
+            } catch (IllegalArgumentException e) {
+                bitmap = null;
+            }
+        }
+        return bitmap;
     }
 
     public int colorInt() {
@@ -55,6 +81,8 @@ public class Btn {
                 b.color = o.optString("color", "#455A64");
                 b.type = o.optString("type", KEYS);
                 b.value = o.optString("value", "");
+                b.icon = o.optString("icon", "");
+                b.image = o.optString("image", "");
                 list.add(b);
             }
         } catch (JSONException e) {
@@ -74,6 +102,8 @@ public class Btn {
                 o.put("color", b.color);
                 o.put("type", b.type);
                 o.put("value", b.value);
+                if (b.icon.length() > 0) o.put("icon", b.icon);
+                if (b.image.length() > 0) o.put("image", b.image);
                 a.put(o);
             }
             return new JSONObject().put("buttons", a).toString();

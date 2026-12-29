@@ -1,7 +1,13 @@
 package com.streamdeck.tablet;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.util.Base64;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
@@ -49,6 +55,9 @@ public class MainActivity extends Activity implements StreamView.Listener {
     private boolean connected;
     private String host = "";
     private final List<Btn> buttons = new ArrayList<Btn>();
+    private static final int PICK_IMAGE = 1;
+    /** Tuş resmi seçimi sürüyor: sonuç gelince düzenleyiciye verilir. */
+    private ButtonEditor.ImageResult pendingImage;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -104,6 +113,10 @@ public class MainActivity extends Activity implements StreamView.Listener {
 
             public void onMedia(int cmd) {
                 stream.sendMedia(cmd);
+            }
+
+            public void onAppVolume(int percent) {
+                stream.sendAppVolume(percent);
             }
         });
         root.addView(deckMode, new FrameLayout.LayoutParams(
@@ -162,7 +175,7 @@ public class MainActivity extends Activity implements StreamView.Listener {
         LinearLayout p = new LinearLayout(this);
         p.setOrientation(LinearLayout.VERTICAL);
         p.setGravity(Gravity.CENTER);
-        p.setBackgroundColor(Color.BLACK);
+        p.setBackground(new Glass());
         p.setClickable(true);
         p.setPadding(dp(24), dp(24), dp(24), dp(24));
 
@@ -186,7 +199,7 @@ public class MainActivity extends Activity implements StreamView.Listener {
         hostInput.setHint("192.168.1.10");
         hostInput.setText(prefs.getString(KEY_HOST, ""));
         // Eski temada alan zemini açık renk: okunur kalsın diye koyu zemin + beyaz yazı.
-        hostInput.setBackgroundColor(0xFF263238);
+        hostInput.setBackground(glassBox(0x1FFFFFFF));
         hostInput.setPadding(dp(12), dp(10), dp(12), dp(10));
         hostInput.setTextColor(Color.WHITE);
         hostInput.setHintTextColor(0xFF78909C);
@@ -204,14 +217,26 @@ public class MainActivity extends Activity implements StreamView.Listener {
 
         Button go = new Button(this);
         go.setText("Bağlan");
+        go.setTextColor(Color.WHITE);
+        go.setBackground(glassBox(0xCC3D7BFF));
         go.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 connect();
             }
         });
-        p.addView(go, new LinearLayout.LayoutParams(dp(280),
-                ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(dp(280), dp(48));
+        gp.topMargin = dp(12);
+        p.addView(go, gp);
         return p;
+    }
+
+    /** Bağlantı ekranındaki alanlar için yarı saydam, ince kenarlı kutu. */
+    private GradientDrawable glassBox(int fill) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(fill);
+        g.setCornerRadius(dp(12));
+        g.setStroke(Math.max(1, dp(1)), 0x55FFFFFF);
+        return g;
     }
 
     private void connect() {
@@ -248,7 +273,20 @@ public class MainActivity extends Activity implements StreamView.Listener {
                     .show();
             return;
         }
-        ButtonEditor.show(this, existing, Btn.nextId(buttons), new ButtonEditor.Callback() {
+        ButtonEditor.show(this, existing, Btn.nextId(buttons), new ButtonEditor.ImagePicker() {
+            public void pick(ButtonEditor.ImageResult r) {
+                pendingImage = r;
+                Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                i.setType("image/*");
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                try {
+                    startActivityForResult(Intent.createChooser(i, "Resim seç"), PICK_IMAGE);
+                } catch (android.content.ActivityNotFoundException e) {
+                    Toast.makeText(MainActivity.this, "Resim seçici bulunamadı",
+                            Toast.LENGTH_SHORT).show();
+                }
+            }
+        }, new ButtonEditor.Callback() {
             public void onSave(Btn b) {
                 List<Btn> list = new ArrayList<Btn>(buttons);
                 boolean replaced = false;
@@ -300,9 +338,62 @@ public class MainActivity extends Activity implements StreamView.Listener {
         deckMode.deck().setButtons(buttons);
     }
 
+    public void onArt(Bitmap art) {
+        deck.setAccent(deckMode.setArt(art));
+    }
+
     public void onPcStatus(String json) {
         PcStatus s = PcStatus.parse(json);
         if (s != null) deckMode.setStatus(s);
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != PICK_IMAGE) return;
+        ButtonEditor.ImageResult r = pendingImage;
+        pendingImage = null;
+        if (r == null || res != RESULT_OK || data == null || data.getData() == null) return;
+        Bitmap bm = loadSquare(data.getData(), 128);
+        if (bm == null) {
+            Toast.makeText(this, "Resim açılamadı", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        bm.compress(Bitmap.CompressFormat.PNG, 100, out);
+        if (out.size() > 90 * 1024) { // fotoğraf: PNG şişer, JPEG yeter (ayar dosyası küçük kalsın)
+            out.reset();
+            bm.compress(Bitmap.CompressFormat.JPEG, 85, out);
+        }
+        r.onImage(Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP), bm);
+    }
+
+    /** Resmi ortadan kare kırpıp size x size yapar; okunamazsa null. */
+    private Bitmap loadSquare(Uri uri, int size) {
+        try {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            java.io.InputStream in = getContentResolver().openInputStream(uri);
+            if (in == null) return null;
+            BitmapFactory.decodeStream(in, null, o);
+            in.close();
+            if (o.outWidth <= 0 || o.outHeight <= 0) return null;
+            int sample = 1;
+            while (Math.min(o.outWidth, o.outHeight) / (sample * 2) >= size) sample *= 2;
+            o = new BitmapFactory.Options();
+            o.inSampleSize = sample;
+            in = getContentResolver().openInputStream(uri);
+            if (in == null) return null;
+            Bitmap src = BitmapFactory.decodeStream(in, null, o);
+            in.close();
+            if (src == null) return null;
+            int m = Math.min(src.getWidth(), src.getHeight());
+            Bitmap sq = Bitmap.createBitmap(src, (src.getWidth() - m) / 2,
+                    (src.getHeight() - m) / 2, m, m);
+            return Bitmap.createScaledBitmap(sq, size, size, true);
+        } catch (java.io.IOException | SecurityException e) {
+            return null;
+        }
     }
 
     // ---- yaşam döngüsü ----

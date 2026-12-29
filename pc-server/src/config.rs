@@ -15,6 +15,12 @@ pub struct Button {
     #[serde(rename = "type")]
     pub kind: String,
     pub value: String,
+    /// Yerleşik simge adı (ör. "play").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
+    /// base64 PNG/JPEG (tablet üretir).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub image: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -22,7 +28,7 @@ pub struct Config {
     pub buttons: Vec<Button>,
 }
 
-pub const MAX_JSON: usize = 256 * 1024;
+pub const MAX_JSON: usize = 2 * 1024 * 1024;
 
 fn path() -> PathBuf {
     let base = std::env::var_os("XDG_CONFIG_HOME")
@@ -40,35 +46,39 @@ pub fn parse(json: &str) -> Option<Config> {
         matches!(b.kind.as_str(), "keys" | "media" | "cmd" | "text")
             && b.label.len() < 200
             && b.value.len() < 10_000
+            && b.icon.len() < 64
+            && b.image.len() < 200_000
     });
     valid.then_some(c)
 }
 
 fn sample() -> Config {
-    let b = |id, label: &str, color: &str, kind: &str, value: &str| Button {
+    let b = |id, label: &str, color: &str, kind: &str, value: &str, icon: &str| Button {
         id,
         label: label.into(),
         color: color.into(),
         kind: kind.into(),
         value: value.into(),
+        icon: icon.into(),
+        image: String::new(),
     };
     Config {
         buttons: vec![
-            b(1, "Oynat / Durdur", "#1976d2", "media", "playpause"),
-            b(2, "Önceki", "#455a64", "media", "prev"),
-            b(3, "Sonraki", "#455a64", "media", "next"),
-            b(4, "Sesi Kıs", "#00897b", "media", "volumedown"),
-            b(5, "Sesi Aç", "#00897b", "media", "volumeup"),
-            b(6, "Sessiz", "#c62828", "media", "mute"),
+            b(1, "Oynat / Durdur", "#1976d2", "media", "playpause", "play"),
+            b(2, "Önceki", "#455a64", "media", "prev", "step-backward"),
+            b(3, "Sonraki", "#455a64", "media", "next", "step-forward"),
+            b(4, "Sesi Kıs", "#00897b", "media", "volumedown", "volume-down"),
+            b(5, "Sesi Aç", "#00897b", "media", "volumeup", "volume-up"),
+            b(6, "Sessiz", "#c62828", "media", "mute", "volume-off"),
             if cfg!(windows) {
-                b(7, "Terminal", "#6a1b9a", "cmd", "start cmd")
+                b(7, "Terminal", "#6a1b9a", "cmd", "start cmd", "terminal")
             } else {
-                b(7, "Terminal", "#6a1b9a", "cmd", "konsole")
+                b(7, "Terminal", "#6a1b9a", "cmd", "konsole", "terminal")
             },
             if cfg!(windows) {
-                b(8, "Ekran Görüntüsü", "#ef6c00", "keys", "super+shift+s")
+                b(8, "Ekran Görüntüsü", "#ef6c00", "keys", "super+shift+s", "camera")
             } else {
-                b(8, "Ekran Görüntüsü", "#ef6c00", "keys", "print")
+                b(8, "Ekran Görüntüsü", "#ef6c00", "keys", "print", "camera")
             },
         ],
     }
@@ -96,4 +106,28 @@ pub fn save(json: &str) -> std::io::Result<()> {
     let tmp = p.with_extension("json.tmp");
     std::fs::write(&tmp, json)?;
     std::fs::rename(&tmp, &p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn icon_image_round_trip() {
+        let old = r#"{"buttons":[{"id":1,"label":"a","color":"","type":"cmd","value":"x"}]}"#;
+        let c = parse(old).unwrap();
+        assert_eq!(serde_json::to_string(&c).unwrap(), old);
+
+        let mut c = c;
+        c.buttons[0].icon = "play".into();
+        c.buttons[0].image = "aGVsbG8=".into();
+        let back = parse(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!((back.buttons[0].icon.as_str(), back.buttons[0].image.as_str()), ("play", "aGVsbG8="));
+
+        c.buttons[0].icon = "x".repeat(64);
+        assert!(parse(&serde_json::to_string(&c).unwrap()).is_none());
+        c.buttons[0].icon.clear();
+        c.buttons[0].image = "x".repeat(200_000);
+        assert!(parse(&serde_json::to_string(&c).unwrap()).is_none());
+    }
 }

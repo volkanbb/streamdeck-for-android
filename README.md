@@ -48,7 +48,8 @@ Tuşlar sığmazsa iki yandaki oklarla sayfa sayfa kaydırılır; sayı sınır�
 
 2. Gereksinimler: KDE Plasma Wayland (`xdg-desktop-portal-kde`), PipeWire, `libturbojpeg`;
    `/dev/uinput` yazma izni (yoksa yalnızca ekran çalışır); `kscreen-doctor` (dokunma eşlemesi),
-   Klipper ve `busctl` (metin yazma).
+   Klipper ve `busctl` (metin yazma);
+   `pactl` (uygulama sesi), `curl` (internetten gelen albüm kapağı).
 
 3. Güvenlik duvarı (`ufw`) engelliyorsa: `sudo ufw allow 5555/tcp`
 
@@ -162,15 +163,20 @@ Geri tuşu bağlantıyı kapatıp adres ekranına döner. PC ve tablet aynı WiF
 ## Protokol
 
 TCP, tek bağlantı. PC → tablet: `[tür: u8][uzunluk: u32 BE][veri]`
-`1` JPEG kare, `2` canlı tut (her sn), `4` tuş ayarı (JSON).
+`1` JPEG kare, `2` canlı tut (her sn), `4` tuş ayarı (JSON),
+`7` albüm kapağı (`id u32` + PNG/JPEG baytları; kapak yoksa `id = 0`, bayt yok; yalnızca Linux).
 Tablet → PC: `3` kare işlendi (akış kontrolü: en fazla 4 işlenmemiş kare yolda),
 `4` dokunma (`eylem u8, x u16, y u16`, 0..65535 — görüntünün sol-üstünden oransal),
 `5` tuşa basıldı (`id u32`), `6` ayarı kaydet (`uzunluk u32` + JSON),
 `7` kaydırma (`dx i16, dy i16`; 120 = bir tekerlek tıkı, `dy > 0` yukarı, `dx > 0` sağa).
 
 `8` merhaba (`yetenek u8`, bit0 = H.264 çözebilir), `9` görüntü aç/kapat (`u8`),
-`10` medya (`u8`: 0 önceki, 1 oynat/duraklat, 2 sonraki), `11` günlük (`u16` + metin).
+`10` medya (`u8`: 0 önceki, 1 oynat/duraklat, 2 sonraki), `11` günlük (`u16` + metin),
+`12` çalan uygulamanın sesi (`u8` yüzde, 0..100; yalnızca Linux, `pactl`).
 PC → tablet ek türler: `5` H.264 kare (`bayrak u8` bit0 = anahtar kare + Annex B), `6` PC durumu (JSON).
+Durumdaki `media` nesnesinde `art` (kapak kimliği ya da `null`) ve `vol` (uygulama sesi 0..100 ya da
+`null`) alanları da vardır. Tuş ayarında isteğe bağlı `icon` (yerleşik simge adı) ve `image`
+(base64 PNG/JPEG) alanları bulunabilir; ayarın tamamı en çok 2 MB.
 
 Görüntü: tablet H.264 çözebiliyorsa (MediaCodec, donanım) Linux sunucusu H.264 gönderir
 (openh264, ekran içeriği ayarı); yoksa JPEG. Windows sunucusu yalnızca JPEG gönderir.

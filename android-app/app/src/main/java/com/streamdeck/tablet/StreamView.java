@@ -56,12 +56,17 @@ public class StreamView extends SurfaceView implements SurfaceHolder.Callback {
 
         /** PC durumu (JSON: işlemci, bellek, sıcaklık, çalan medya); ~saniyede bir. */
         void onPcStatus(String json);
+
+        /** Çalan parçanın kapağı değişti; null = kapak yok. */
+        void onArt(android.graphics.Bitmap art);
     }
 
     private static final int MSG_FRAME = 1;
     private static final int MSG_CONFIG = 4;
     private static final int MSG_AVC = 5;
     private static final int MSG_STATUS = 6;
+    private static final int MSG_ART = 7;
+    private static final int C_APPVOL = 12;
     // tablet → PC
     private static final int ACK = 3;
     private static final int C_TOUCH = 4;
@@ -304,6 +309,25 @@ public class StreamView extends SurfaceView implements SurfaceHolder.Callback {
         writeAsync(new byte[]{C_MEDIA, (byte) cmd});
     }
 
+    /** Çalan uygulamanın ses düzeyi (0–100); PC yalnız o uygulamanın sesini değiştirir. */
+    public void sendAppVolume(int percent) {
+        writeAsync(new byte[]{C_APPVOL, (byte) Math.max(0, Math.min(100, percent))});
+    }
+
+    /** [id u32][PNG/JPEG]; en çok ~512 piksele küçültülerek çözülür. Boş/bozuk -> null. */
+    static android.graphics.Bitmap decodeArt(byte[] d) {
+        if (d.length <= 4) return null;
+        android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        android.graphics.BitmapFactory.decodeByteArray(d, 4, d.length - 4, o);
+        if (o.outWidth <= 0 || o.outHeight <= 0) return null;
+        int sample = 1;
+        while (Math.max(o.outWidth, o.outHeight) / (sample * 2) >= 512) sample *= 2;
+        o = new android.graphics.BitmapFactory.Options();
+        o.inSampleSize = sample;
+        return android.graphics.BitmapFactory.decodeByteArray(d, 4, d.length - 4, o);
+    }
+
     /** Tablet ölçümlerini PC günlüğüne yazdırır (sorun ayıklama için). */
     private void sendLog(String text) {
         byte[] t;
@@ -533,6 +557,13 @@ public class StreamView extends SurfaceView implements SurfaceHolder.Callback {
                         ui.post(new Runnable() {
                             public void run() {
                                 if (listener != null) listener.onPcStatus(json);
+                            }
+                        });
+                    } else if (kind == MSG_ART) {
+                        final android.graphics.Bitmap art = decodeArt(data);
+                        ui.post(new Runnable() {
+                            public void run() {
+                                if (listener != null) listener.onArt(art);
                             }
                         });
                     } else if (kind == MSG_AVC) {

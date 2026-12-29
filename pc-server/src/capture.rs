@@ -280,6 +280,7 @@ pub fn run(node_id: u32, fd: OwnedFd, cfg: Config, hub: Arc<FrameHub>) -> Result
         std::thread::spawn(move || encoder_thread(sh, hub, q, avc));
     }
     let state = State { format: Default::default(), shared };
+    let (want_w, want_h) = (cfg.width, cfg.height);
 
     let stream = pw::stream::StreamBox::new(
         &core,
@@ -309,7 +310,7 @@ pub fn run(node_id: u32, fd: OwnedFd, cfg: Config, hub: Arc<FrameHub>) -> Result
                 std::process::exit(2);
             }
         })
-        .param_changed(|_, st, id, param| {
+        .param_changed(move |_, st, id, param| {
             let Some(param) = param else { return };
             if id != spa::param::ParamType::Format.as_raw() {
                 return;
@@ -325,6 +326,12 @@ pub fn run(node_id: u32, fd: OwnedFd, cfg: Config, hub: Arc<FrameHub>) -> Result
             if st.format.parse(param).is_ok() {
                 let s = st.format.size();
                 println!("akış biçimi: {:?} {}x{}", st.format.format(), s.width, s.height);
+                // KDE bazen sanal monitörü istenen boyutta açmıyor (açılışta 1920x1080, ekran
+                // paylaşımında 320x240 görüldü); tablet o zaman yinelenmiş gibi görünür. Yeni oturum açar.
+                if (s.width, s.height) != (want_w, want_h) {
+                    eprintln!("sanal monitör {want_w}x{want_h} yerine {}x{} açıldı, yeniden başlatılıyor", s.width, s.height);
+                    std::process::exit(2);
+                }
             }
         })
         .process(|stream, st| {

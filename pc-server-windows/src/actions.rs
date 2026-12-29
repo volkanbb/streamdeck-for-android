@@ -19,6 +19,9 @@ pub fn media(input: Option<&Input>, cmd: u8) {
     }
 }
 
+/// Uygulama sesi Windows'ta desteklenmiyor.
+pub fn app_volume(_percent: u8) {}
+
 /// Komut için konsol penceresi açma.
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 

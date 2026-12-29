@@ -44,6 +44,11 @@ pub fn media(input: Option<&Input>, cmd: u8) {
     }
 }
 
+/// Çalan oynatıcının kendi ses düzeyi (0-100).
+pub fn app_volume(percent: u8) {
+    crate::status::set_volume(percent);
+}
+
 /// Komutu ayrı bir süreç grubunda, sunucudan bağımsız başlatır.
 fn run_command(cmd: &str) {
     let child = Command::new("sh")
