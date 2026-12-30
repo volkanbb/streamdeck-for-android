@@ -21,6 +21,8 @@ public class Glass extends Drawable {
 
     static final int BASE = 0xFF0A0E1A;
     static final int DEFAULT_ACCENT = 0xFF3D7BFF;
+    /** Renksiz (siyah/gri) kapaklar için. */
+    static final int NEUTRAL = 0xFF9AA2B1;
 
     private final Paint blob = new Paint(Paint.ANTI_ALIAS_FLAG);
     private int accent = DEFAULT_ACCENT;
@@ -111,27 +113,32 @@ public class Glass extends Drawable {
 
     /**
      * Kapaktan vurgu rengi: doygun pikseller ağırlıklı ortalanır, sonra koyu zeminde okunacak
-     * parlaklığa çekilir. pixels ARGB; boş/gri görselde DEFAULT_ACCENT.
+     * parlaklığa çekilir. pixels ARGB; renksiz görselde NEUTRAL.
      */
     static int accentOf(int[] pixels) {
         double r = 0, g = 0, b = 0, wsum = 0;
+        int opaque = 0, colorful = 0;
         float[] hsv = new float[3];
         for (int p : pixels) {
             if ((p >>> 24) < 0x80) continue;
+            opaque++;
             int pr = (p >> 16) & 0xFF, pg = (p >> 8) & 0xFF, pb = p & 0xFF;
             int max = Math.max(pr, Math.max(pg, pb)), min = Math.min(pr, Math.min(pg, pb));
             if (max < 40) continue; // siyaha yakın: rengi yok
             double sat = (max - min) / (double) max;
+            if (sat > 0.25) colorful++;
             double w = sat * sat * max;
             r += pr * w;
             g += pg * w;
             b += pb * w;
             wsum += w;
         }
-        if (wsum < 1e-6) return DEFAULT_ACCENT;
+        if (opaque == 0) return DEFAULT_ACCENT;
+        // siyah/gri/beyaz kapak (birkaç renkli piksel dışında): mavi değil nötr gümüş
+        if (wsum < 1e-6 || colorful * 25 < opaque) return NEUTRAL;
         int avg = 0xFF000000 | ((int) (r / wsum) << 16) | ((int) (g / wsum) << 8) | (int) (b / wsum);
         rgbToHsv(avg, hsv);
-        if (hsv[1] < 0.15f) return DEFAULT_ACCENT;
+        if (hsv[1] < 0.15f) return NEUTRAL;
         hsv[1] = Math.max(0.55f, Math.min(0.9f, hsv[1] * 1.3f));
         hsv[2] = Math.max(0.75f, Math.min(0.95f, hsv[2]));
         return hsvToRgb(hsv);

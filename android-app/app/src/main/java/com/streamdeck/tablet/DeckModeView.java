@@ -32,6 +32,7 @@ public class DeckModeView extends ViewGroup {
     private final float d;
     private final Glass bg = new Glass();
     private final BackBar back;
+    private final ClockView clock;
     private final StatsView stats;
     private final PlayerView player;
     private final DeckView deck;
@@ -46,11 +47,13 @@ public class DeckModeView extends ViewGroup {
         setBackground(bg);
         setClickable(true); // arkadaki görüntüye dokunuş sızmasın
         back = new BackBar(c);
+        clock = new ClockView(c);
         stats = new StatsView(c);
         player = new PlayerView(c);
         deck = new DeckView(c);
         deck.setGrid(true);
         addView(back);
+        addView(clock);
         addView(stats);
         addView(player);
         addView(deck);
@@ -99,7 +102,8 @@ public class DeckModeView extends ViewGroup {
         int lw = (int) (w * 0.4f);
         int backH = (int) (52 * d);
         int statsH = (int) ((h - backH) * 0.36f);
-        place(back, 0, 0, lw, backH);
+        place(back, 0, 0, lw / 2, backH);
+        place(clock, lw / 2, 0, lw, backH);
         place(stats, 0, backH, lw, backH + statsH);
         place(player, 0, backH + statsH, lw, h);
         place(deck, lw, 0, w, h);
@@ -169,7 +173,7 @@ public class DeckModeView extends ViewGroup {
         BackBar(Context c) {
             super(c);
             txt.setColor(0xFFFFFFFF);
-            txt.setTextSize(17 * d);
+            txt.setTextSize(15 * d);
             txt.setFakeBoldText(true);
             txt.setTextAlign(Paint.Align.CENTER);
             ic.setColor(0xFFFFFFFF);
@@ -194,6 +198,64 @@ public class DeckModeView extends ViewGroup {
             centered(c, "Ekrana dön", r.centerX(), r.centerY(), txt);
             centered(c, "\uf108", r.left + 26 * d, r.centerY(), ic); // desktop
             centered(c, "\uf101", r.right - 24 * d, r.centerY(), ic); // angle-double-right
+        }
+    }
+
+    // ---- saat: üst sıranın sağ yarısı, dakika başında yenilenir ----
+    private class ClockView extends View {
+        private final Paint time = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint date = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF r = new RectF();
+        private final java.text.SimpleDateFormat hm =
+                new java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault());
+        private final java.text.SimpleDateFormat day =
+                new java.text.SimpleDateFormat("EEE", new java.util.Locale("tr"));
+        private final java.text.SimpleDateFormat dm =
+                new java.text.SimpleDateFormat("d MMM", new java.util.Locale("tr"));
+        private final Runnable tick = new Runnable() {
+            public void run() {
+                invalidate();
+                long now = System.currentTimeMillis();
+                postDelayed(this, 60_000 - now % 60_000 + 50);
+            }
+        };
+
+        ClockView(Context c) {
+            super(c);
+            time.setColor(0xFFFFFFFF);
+            time.setTextSize(24 * d);
+            time.setFakeBoldText(true);
+            date.setColor(0xB3FFFFFF);
+            date.setTextSize(11 * d);
+        }
+
+        @Override
+        protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            removeCallbacks(tick);
+            tick.run();
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            removeCallbacks(tick);
+            super.onDetachedFromWindow();
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float p = 6 * d;
+            r.set(p, p, getWidth() - p, getHeight() - p);
+            Glass.panel(c, r, 14 * d, 0, false, d);
+            java.util.Date now = new java.util.Date();
+            String t = hm.format(now);
+            String d1 = day.format(now), d2 = dm.format(now);
+            float tw = time.measureText(t), gap = 10 * d;
+            float dw = Math.max(date.measureText(d1), date.measureText(d2));
+            float x = r.centerX() - (tw + gap + dw) / 2, cy = r.centerY();
+            centered(c, t, x, cy, time); // sola hizalı Paint: x başlangıç
+            c.drawText(d1, x + tw + gap, cy - 1 * d - date.descent(), date);
+            c.drawText(d2, x + tw + gap, cy + 1 * d - date.ascent(), date);
         }
     }
 

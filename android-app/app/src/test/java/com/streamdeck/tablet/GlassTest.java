@@ -17,7 +17,11 @@ public class GlassTest {
         assertEquals(Glass.DEFAULT_ACCENT, Glass.accentOf(new int[0]));
         int[] gray = new int[100];
         java.util.Arrays.fill(gray, 0xFF808080);
-        assertEquals(Glass.DEFAULT_ACCENT, Glass.accentOf(gray));
+        assertEquals(Glass.NEUTRAL, Glass.accentOf(gray));
+        int[] black = new int[100];
+        java.util.Arrays.fill(black, 0xFF050505);
+        black[0] = 0xFFE53935; // küçük kırmızı yazı siyah kapağı boyamasın
+        assertEquals(Glass.NEUTRAL, Glass.accentOf(black));
     }
 
     @Test
